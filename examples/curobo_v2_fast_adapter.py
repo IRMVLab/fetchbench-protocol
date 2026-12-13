@@ -444,7 +444,7 @@ class CuRoboV2FastPlanner(Planner):
         num_trajopt_seeds: int = 4,
         max_goalset: int = 32,
         collision_activation_distance_m: float = 0.005,
-        esdf_voxel_m: float = 0.008,
+        esdf_voxel_m: float = 0.0078125,  # 1/128 m (IEEE-754 exact; avoids float32 truncation in curobov2 data_voxel)
         max_attempts: int = 20,
         use_cuda_graph: bool = True,
         enable_graph: bool = True,
@@ -659,13 +659,26 @@ class CuRoboV2FastPlanner(Planner):
         import torch
 
         mp = self._mp
-        ams = [mp.attachment_manager]
-        for sub_attr in ("ik_solver", "graph_planner"):
-            sub = getattr(mp, sub_attr, None)
-            sub_core = getattr(sub, "core", None) if sub is not None else None
-            am2 = getattr(sub_core, "attachment_manager", None) if sub_core is not None else None
-            if am2 is not None and am2 is not ams[0] and am2 not in ams:
-                ams.append(am2)
+        ams = []
+        seen: set[int] = set()
+        for obj in (
+            mp,
+            getattr(mp, "trajopt_solver", None),
+            getattr(mp, "ik_solver", None),
+            getattr(mp, "graph_planner", None),
+        ):
+            if obj is None:
+                continue
+            for holder in (obj, getattr(obj, "core", None)):
+                if holder is None:
+                    continue
+                try:
+                    am = getattr(holder, "attachment_manager", None)
+                except AttributeError:
+                    am = None
+                if am is not None and id(am) not in seen:
+                    seen.add(id(am))
+                    ams.append(am)
         if attached_spheres_ee is not None and len(attached_spheres_ee) > 0:
             sph_t = torch.tensor(
                 np.asarray(attached_spheres_ee[: self.max_attached_spheres], dtype=np.float32),
@@ -677,6 +690,32 @@ class CuRoboV2FastPlanner(Planner):
         else:
             for am in ams:
                 am.detach("attached_object")
+
+        # Sync attached_object sphere buffer to any kinematics_params not owned by `ams` (e.g. PRM graph planner)
+        if ams:
+            src_kp = getattr(ams[0], "kinematics_params", None)
+            if src_kp is not None and hasattr(src_kp, "get_sphere_index_from_link_name"):
+                try:
+                    src_idx = src_kp.get_sphere_index_from_link_name("attached_object")
+                    src_val = (
+                        src_kp.link_spheres[:, src_idx, :]
+                        if src_kp.link_spheres.ndim == 3
+                        else src_kp.link_spheres[src_idx, :]
+                    )
+                    for kp in self._collect_kinematics_params():
+                        if kp is src_kp:
+                            continue
+                        try:
+                            dst_idx = kp.get_sphere_index_from_link_name("attached_object")
+                            if len(dst_idx) == len(src_idx):
+                                if kp.link_spheres.ndim == 3:
+                                    kp.link_spheres[:, dst_idx, :] = src_val
+                                else:
+                                    kp.link_spheres[dst_idx, :] = src_val
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
 
     def _collect_kinematics_params(self) -> list[Any]:
         """Collect all distinct cuRoboV2 kinematics_params objects across mp / IK / TrajOpt / graph solvers."""

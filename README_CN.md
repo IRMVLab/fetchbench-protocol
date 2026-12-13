@@ -69,12 +69,15 @@ fb.serve(MyPlanner(), bind="0.0.0.0", port=18901)
 
 ```python
 report = fb.evaluate(
-    "127.0.0.1:18901",
+    "127.0.0.1:18901",             # 也支持多端池 ["127.0.0.1:18901", "127.0.0.1:18902"] 或 "pkg.mod:MyPlanner"
     track="motion_planning",       # "motion_planning" | "grasp_planning" | "joint_grasp_motion"
     observation="partial_pc",      # "mesh" | "full_pc" | "partial_pc"
     scenes="public52",             # "public52" | "smoke4" | list[str]
     backend="mujoco",              # "mujoco"（默认）| "isaacgym" | "dryrun"
     num_workers=8,
+    # 可选规划器并发池（打破单锁串行瓶颈，无需手动分片合并 per_task.json）：
+    # planner_gpus="0,1,2,3",      # 多卡独占并发（零争抢，正式上榜计时公平）
+    # planner_gpus="0,0,0",        # 单卡研发分片加速（自动在 meta["shared_gpu_concurrency"] 标记）
     assets_root="/path/to/fetchbench/assets",
     robot_description_dir="/path/to/franka_description",
     record_replay=True,

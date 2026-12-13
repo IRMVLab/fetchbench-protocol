@@ -69,12 +69,15 @@ Evaluate from the host with one line (strict `FBV2` binary RPC + Partial-PC zero
 
 ```python
 report = fb.evaluate(
-    "127.0.0.1:18901",
+    "127.0.0.1:18901",             # or ["127.0.0.1:18901", "127.0.0.1:18902"] / "pkg.mod:MyPlanner"
     track="motion_planning",       # "motion_planning" | "grasp_planning" | "joint_grasp_motion"
     observation="partial_pc",      # "mesh" | "full_pc" | "partial_pc"
     scenes="public52",             # "public52" | "smoke4" | list[str]
     backend="mujoco",              # "mujoco" (default) | "isaacgym" | "dryrun"
     num_workers=8,
+    # Optional planner pool concurrency (eliminates single-lock head-of-line blocking on slow tasks):
+    # planner_gpus="0,1,2,3",      # exclusive multi-GPU (zero contention, fair leaderboard timing)
+    # planner_gpus="0,0,0",        # single-GPU dev sharding (flagged in meta["shared_gpu_concurrency"])
     assets_root="/path/to/fetchbench/assets",
     robot_description_dir="/path/to/franka_description",
     record_replay=True,

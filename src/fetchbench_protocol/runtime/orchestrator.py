@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
@@ -9,13 +10,14 @@ import math
 import multiprocessing
 import os
 from pathlib import Path
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Iterator, Optional, Sequence
 import uuid
 
 import numpy as np
@@ -322,9 +324,48 @@ def _fork_safe_for_subprocess() -> bool:
     return True
 
 
-def _serve_planner_in_child(planner: Planner, sock_path_str: str) -> None:
+def _serve_planner_in_child(
+    planner: Planner,
+    sock_path_str: str,
+    cuda_visible_devices: Optional[str] = None,
+) -> None:
+    if cuda_visible_devices is not None:
+        os.environ["CUDA_VISIBLE_DEVICES"] = str(cuda_visible_devices)
     srv = RpcServer(planner, unix_socket=Path(sock_path_str), serialize_planning=True)
     srv.start(background=False)
+
+
+def _parse_gpu_list(planner_gpus: Optional[str | Sequence[str | int]]) -> Optional[list[str]]:
+    """Normalize GPU spec ('0,1,2', '0,0,0', [0, 1], None) into a list of GPU selector strings."""
+    if planner_gpus is None:
+        return None
+    if isinstance(planner_gpus, str):
+        parts = [p.strip() for p in planner_gpus.split(",") if p.strip()]
+        return parts or None
+    parts = [str(p).strip() for p in planner_gpus if str(p).strip()]
+    return parts or None
+
+
+def _is_spec_sequence(spec: Any) -> bool:
+    """True when `spec` is a sequence of planner specs (excluding `(approach_fn, retrieval_fn)` pair)."""
+    if not isinstance(spec, (list, tuple)):
+        return False
+    if isinstance(spec, tuple) and len(spec) == 2 and all(callable(x) for x in spec):
+        return False
+    return True
+
+
+def _is_external_endpoint(spec: Any) -> bool:
+    """True when `spec` refers to a single pre-running external RPC server (`host:port` or UDS)."""
+    if isinstance(spec, Path):
+        return True
+    if isinstance(spec, str):
+        if spec.startswith("unix://"):
+            return True
+        if ":" in spec and not spec.startswith("docker://"):
+            _left, right = spec.rsplit(":", 1)
+            return right.isdigit()
+    return False
 
 
 class _PlannerHandle:
@@ -340,11 +381,13 @@ class _PlannerHandle:
         label: str = "planner",
         use_binary: bool = True,
         docker_gpus: Optional[str] = "all",
+        cuda_visible_devices: Optional[str] = None,
     ) -> None:
         self.isolation = isolation
         self.isolation_effective = isolation.value
         self.label = label
         self.use_binary = use_binary
+        self.cuda_visible_devices = str(cuda_visible_devices) if cuda_visible_devices is not None else None
         self._planner: Optional[Planner] = None
         self._server: Optional[RpcServer] = None
         self._mp_proc: Optional[multiprocessing.Process] = None
@@ -368,7 +411,9 @@ class _PlannerHandle:
                 if isolation == IsolationMode.SUBPROCESS and _fork_safe_for_subprocess():
                     ctx = multiprocessing.get_context("fork")
                     self._mp_proc = ctx.Process(
-                        target=_serve_planner_in_child, args=(spec, str(sock_path)), daemon=True
+                        target=_serve_planner_in_child,
+                        args=(spec, str(sock_path), self.cuda_visible_devices),
+                        daemon=True,
                     )
                     self._mp_proc.start()
                     self._wait_for_unix_socket(sock_path, timeout_s=30.0)
@@ -395,7 +440,10 @@ class _PlannerHandle:
             self.isolation_effective = "external_unix"
         elif isinstance(spec, str) and (spec.startswith("docker://") or isolation == IsolationMode.DOCKER):
             image = spec[len("docker://") :] if spec.startswith("docker://") else spec
-            self._start_docker(image, docker_gpus=docker_gpus)
+            eff_docker_gpus = (
+                f"device={self.cuda_visible_devices}" if self.cuda_visible_devices is not None else docker_gpus
+            )
+            self._start_docker(image, docker_gpus=eff_docker_gpus)
             self.isolation_effective = "docker"
         elif isinstance(spec, str) and ":" in spec:
             left, right = spec.rsplit(":", 1)
@@ -409,8 +457,12 @@ class _PlannerHandle:
                 # Module import path "pkg.mod:Factory" -> 100% clean OS subprocess!
                 sock_path = work_dir / f"{label}_{uuid.uuid4().hex[:8]}.sock"
                 self._sock_path = sock_path
+                env = os.environ.copy()
+                if self.cuda_visible_devices is not None:
+                    env["CUDA_VISIBLE_DEVICES"] = self.cuda_visible_devices
                 self._popen = subprocess.Popen(
                     [sys.executable, "-m", "fetchbench_protocol._serve_worker", spec, str(sock_path)],
+                    env=env,
                 )
                 self._wait_for_unix_socket(sock_path, timeout_s=30.0)
                 self._client = RpcPlannerClient(unix_socket=sock_path, use_binary=use_binary)
@@ -420,7 +472,8 @@ class _PlannerHandle:
         else:
             raise TypeError(
                 f"Unsupported planner specification for {label}: {type(spec).__name__!r}. "
-                "Expected Planner, (approach_fn, retrieval_fn), 'pkg.mod:Class', 'host:port', unix Path, or 'docker://image'."
+                "Expected Planner, zero-arg factory, sequence of specs, (approach_fn, retrieval_fn), "
+                "'pkg.mod:Class', 'host:port', unix Path, or 'docker://image'."
             )
 
     def _wait_for_unix_socket(self, sock_path: Path, timeout_s: float) -> None:
@@ -559,6 +612,152 @@ class _PlannerHandle:
             self._docker_network = None
 
 
+class _PlannerPool:
+    """Thread-safe pool of independent `_PlannerHandle` slots eliminating global single-lock contention.
+
+    Each handle is leased exclusively by at most one simulation worker thread at a time, preserving
+    strict thread safety for stateful GPU planners (CUDA graphs, ESDF caches, single-threaded RPC servers)
+    while allowing `N` independent planner workers (multi-GPU, multi-subprocess, or endpoint pools) to
+    execute tail-latency planning calls concurrently.
+    """
+
+    def __init__(
+        self,
+        spec: Any,
+        *,
+        isolation: IsolationMode,
+        require_rpc: bool,
+        work_dir: Path,
+        label: str = "planner",
+        use_binary: bool = True,
+        docker_gpus: Optional[str] = "all",
+        planner_workers: Optional[int] = None,
+        planner_gpus: Optional[str | Sequence[str | int]] = None,
+    ) -> None:
+        gpu_list = _parse_gpu_list(planner_gpus)
+        specs: list[Any]
+
+        if _is_spec_sequence(spec):
+            specs = list(spec)
+            if not specs:
+                raise ValueError(f"{label} sequence must contain at least one planner specification")
+            if planner_workers is not None and int(planner_workers) != len(specs):
+                raise ValueError(
+                    f"{label} received {len(specs)} explicit specs, which conflicts with planner_workers={planner_workers}"
+                )
+            n_slots = len(specs)
+        else:
+            if planner_workers is not None:
+                n_slots = int(planner_workers)
+                if n_slots < 1:
+                    raise ValueError(f"planner_workers must be >= 1, got {planner_workers}")
+            elif gpu_list is not None:
+                n_slots = len(gpu_list)
+            else:
+                n_slots = 1
+
+            if callable(spec) and not isinstance(spec, Planner):
+                specs = [spec() for _ in range(n_slots)]
+            elif isinstance(spec, Planner):
+                if n_slots == 1:
+                    specs = [spec]
+                elif isolation == IsolationMode.SUBPROCESS and _fork_safe_for_subprocess():
+                    specs = [spec] * n_slots
+                else:
+                    raise ValueError(
+                        f"planner_workers={n_slots} (> 1) cannot safely share a single stateful {type(spec).__name__} "
+                        "instance across threads. Pass one of:\n"
+                        "  - a list of independent Planner instances or RPC endpoints (`['127.0.0.1:18921', ...]`),\n"
+                        "  - a zero-arg factory (`lambda: MyPlanner(...)`),\n"
+                        "  - a module spec (`'pkg.mod:MyPlanner'`) for isolated OS subprocesses, or\n"
+                        "  - `isolation='subprocess'` (before CUDA initialization)."
+                    )
+            elif _is_external_endpoint(spec):
+                if n_slots > 1:
+                    raise ValueError(
+                        f"planner_workers={n_slots} (> 1) with a single external endpoint {spec!r} will still serialize "
+                        "at the remote server. Pass a list of distinct endpoints instead, e.g. "
+                        "['127.0.0.1:18921', '127.0.0.1:18922', ...]."
+                    )
+                specs = [spec]
+            else:
+                # Module spec 'pkg.mod:Class', 'docker://image', or (approach_fn, retrieval_fn)
+                specs = [spec] * n_slots
+
+        gpu_assignments: list[Optional[str]]
+        if gpu_list is None:
+            gpu_assignments = [None] * len(specs)
+        elif len(gpu_list) == 1:
+            gpu_assignments = [gpu_list[0]] * len(specs)
+        elif len(gpu_list) == len(specs):
+            gpu_assignments = list(gpu_list)
+        else:
+            raise ValueError(
+                f"planner_gpus length ({len(gpu_list)}) must be 1 or match {label} worker count ({len(specs)})"
+            )
+
+        self.gpu_assignments: Optional[list[str]] = (
+            [g for g in gpu_assignments if g is not None] if gpu_list is not None else None
+        )
+        self.shared_gpu_concurrency: bool = (
+            bool(self.gpu_assignments is not None and len(self.gpu_assignments) > len(set(self.gpu_assignments)))
+        )
+
+        self._handles: list[_PlannerHandle] = []
+        self._queue: queue.Queue[_PlannerHandle] = queue.Queue()
+        try:
+            for idx, (slot_spec, gpu_id) in enumerate(zip(specs, gpu_assignments)):
+                slot_label = label if len(specs) == 1 else f"{label}_w{idx}"
+                h = _PlannerHandle(
+                    slot_spec,
+                    isolation=isolation,
+                    require_rpc=require_rpc,
+                    work_dir=work_dir,
+                    label=slot_label,
+                    use_binary=use_binary,
+                    docker_gpus=docker_gpus,
+                    cuda_visible_devices=gpu_id,
+                )
+                self._handles.append(h)
+                self._queue.put(h)
+        except Exception:
+            self.close()
+            raise
+
+    @property
+    def size(self) -> int:
+        return len(self._handles)
+
+    @property
+    def primary_handle(self) -> _PlannerHandle:
+        return self._handles[0]
+
+    @property
+    def handshake(self) -> dict[str, Any]:
+        return self._handles[0].handshake
+
+    @property
+    def isolation_effective(self) -> str:
+        return self._handles[0].isolation_effective
+
+    @contextmanager
+    def lease(self) -> Iterator[_PlannerHandle]:
+        """Acquire exclusive access to one free planner slot and return it upon exit."""
+        handle = self._queue.get()
+        try:
+            yield handle
+        finally:
+            self._queue.put(handle)
+
+    def close(self) -> None:
+        for h in self._handles:
+            try:
+                h.close()
+            except Exception:
+                pass
+        self._handles.clear()
+
+
 # ---------------------------------------------------------------------------
 # Engine-agnostic Python SimBackend execution (single-scene worker for thread parallelism!)
 # ---------------------------------------------------------------------------
@@ -568,9 +767,8 @@ def _run_one_scene_on_backend(
     scene_name: str,
     task_ids: list[int],
     *,
-    planner_handle: _PlannerHandle,
-    grasp_handle: Optional[_PlannerHandle],
-    plan_lock: threading.Lock,
+    planner_pool: _PlannerPool,
+    grasp_pool: Optional[_PlannerPool],
     auditor: ExactAuditor,
     track: Track,
     obs_kind: ObservationKind,
@@ -615,7 +813,7 @@ def _run_one_scene_on_backend(
         if track == Track.MOTION_PLANNING:
             permitted_goals = np.asarray(init_state.ga_grasps_pq7, dtype=np.float64).reshape(-1, 7)
         elif track == Track.GRASP_PLANNING:
-            assert grasp_handle is not None
+            assert grasp_pool is not None
             rem0 = max(0.0, budget_ms - parts_acc[3])
             req0 = ProposeGraspsRequest(
                 query_id=query_id,
@@ -624,8 +822,8 @@ def _run_one_scene_on_backend(
                 deadline_ms=max(0.0, rem0 - prep_obs_ms),
                 candidate_limit=candidate_limit,
             )
-            with plan_lock:
-                res0, eg0, call0_ms = grasp_handle.propose_grasps(req0)
+            with grasp_pool.lease() as gh:
+                res0, eg0, call0_ms = gh.propose_grasps(req0)
             if obs_kind == ObservationKind.PARTIAL_PC:
                 task_egress["propose_grasps"] = eg0
             el0 = prep_obs_ms + call0_ms
@@ -674,8 +872,8 @@ def _run_one_scene_on_backend(
                     deadline_ms=float(rem_app - prep_obs_ms),
                     permitted_goal_scores=permitted_goal_scores,
                 )
-                with plan_lock:
-                    app_res, eg_app, call_app_ms = planner_handle.plan_approach(req_app)
+                with planner_pool.lease() as ph:
+                    app_res, eg_app, call_app_ms = ph.plan_approach(req_app)
                 el_app = prep_obs_ms + call_app_ms
                 if obs_kind == ObservationKind.PARTIAL_PC:
                     task_egress["approach"] = eg_app
@@ -784,8 +982,8 @@ def _run_one_scene_on_backend(
                     deadline_ms=float(rem_ret - prep_ret_ms),
                     permitted_joint_goals=permitted_joint_goals,
                 )
-                with plan_lock:
-                    ret_res, eg_ret, call_ret_ms = planner_handle.plan_retrieval(req_ret)
+                with planner_pool.lease() as ph:
+                    ret_res, eg_ret, call_ret_ms = ph.plan_retrieval(req_ret)
                 el_ret = prep_ret_ms + call_ret_ms
                 if obs_kind == ObservationKind.PARTIAL_PC:
                     task_egress["retrieval"] = eg_ret
@@ -904,8 +1102,8 @@ def _run_sim_backend(
     sim_factory: Callable[[], SimBackend],
     *,
     shared_sim: Optional[SimBackend],
-    planner_handle: _PlannerHandle,
-    grasp_handle: Optional[_PlannerHandle],
+    planner_pool: _PlannerPool,
+    grasp_pool: Optional[_PlannerPool],
     auditor: ExactAuditor,
     audit_verified: bool,
     scene_plan: list[tuple[str, list[int]]],
@@ -918,7 +1116,6 @@ def _run_sim_backend(
     permitted_joint_goals: Optional[np.ndarray],
     record_replay: bool,
 ) -> tuple[list[dict[str, Any]], dict[str, np.ndarray], dict[str, dict[str, Any]], Optional[dict[str, Any]], Optional[dict[str, Any]], dict[str, Any]]:
-    plan_lock = threading.Lock()
     effective_workers = 1 if shared_sim is not None else max(1, min(int(num_workers), len(scene_plan)))
     sim_inv_ref: dict[str, Any] = {}
 
@@ -930,9 +1127,8 @@ def _run_sim_backend(
                 sim,
                 scene_name,
                 tids,
-                planner_handle=planner_handle,
-                grasp_handle=grasp_handle,
-                plan_lock=plan_lock,
+                planner_pool=planner_pool,
+                grasp_pool=grasp_pool,
                 auditor=auditor,
                 track=track,
                 obs_kind=obs_kind,
@@ -975,6 +1171,9 @@ def _run_sim_backend(
     sim_inv_ref["audit_robot_meshes_verified"] = bool(audit_verified)
     sim_inv_ref["retime_profile"] = retime_profile.value
     sim_inv_ref["num_workers"] = int(effective_workers)
+    sim_inv_ref["planner_workers"] = int(grasp_pool.size if grasp_pool is not None else planner_pool.size)
+    if grasp_pool is not None:
+        sim_inv_ref["motion_planner_workers"] = int(planner_pool.size)
     replay_bundle = {"arrays": replay_arrays, "manifest": replay_manifest} if (record_replay and replay_manifest) else None
     return tasks_out, trajectories, phases_evidence, partial_egress_log, replay_bundle, sim_inv_ref
 
@@ -1179,6 +1378,10 @@ def evaluate(
     retime_profile: str | RetimeProfile = RetimeProfile.OFFICIAL,
     motion_planner: Optional[Any] = None,
     num_workers: int = 1,
+    planner_workers: Optional[int] = None,
+    planner_gpus: Optional[str | Sequence[str | int]] = None,
+    motion_planner_workers: Optional[int] = None,
+    motion_planner_gpus: Optional[str | Sequence[str | int]] = None,
     record_replay: bool = False,
     render_mode: str = "none",  # "none" | "replay" | "live"
     assets_root: Optional[str | Path] = None,
@@ -1195,6 +1398,19 @@ def evaluate(
     docker_gpus: Optional[str] = "all",
 ) -> EvalReport:
     """One-line FetchBench++ evaluation across all tracks, observation regimes, and backends.
+
+    Concurrency & Multi-GPU Planner Pooling:
+      - `num_workers`: parallel MuJoCo simulation worker threads (1 per scene).
+      - `planner_workers` / `planner_gpus`: breaks single-lock planner serialization by maintaining a
+        thread-safe pool of `K` independent planner slots (1 exclusive lease per slot). Works with:
+          1) an explicit list of RPC endpoints or Planner instances: `planner=['127.0.0.1:18921', ...]`,
+          2) a zero-arg factory `planner=lambda: MyPlanner()`,
+          3) an isolated OS subprocess spec `planner='pkg.mod:MyPlanner'` with `planner_gpus='0,1,2,3'`
+             (exclusive multi-GPU) or `planner_gpus='0,0,0'` (single-GPU dev sharding), or
+          4) `isolation='subprocess'` (forked OS children before CUDA init).
+      - Note on leaderboard timing fairness: exclusive 1-GPU-per-worker (`planner_gpus='0,1,2,3'`)
+        gives linear wall-clock speedup with zero GPU contention; shared-GPU multi-worker
+        (`planner_gpus='0,0,0'`) is flagged via `meta['shared_gpu_concurrency'] = True` for dev sweeps.
 
     Backends:
       - `"mujoco"`:   default MuJoCo 3.x/4.x C++ rigid-body backend (35 N official-aligned gripper, 0/52 drops, multi-worker CPU)
@@ -1228,7 +1444,8 @@ def evaluate(
         ):
             from fetchbench_protocol.planners.ompl_rrtconnect import OMPLRRTConnectPlanner
 
-            resolved_motion_planner = OMPLRRTConnectPlanner(robot_description_dir=robot_description_dir)
+            _rob_dir = robot_description_dir
+            resolved_motion_planner = lambda: OMPLRRTConnectPlanner(robot_description_dir=_rob_dir)
 
     b_str = backend.strip().lower() if isinstance(backend, str) else ""
     use_isaacgym = b_str == "isaacgym"
@@ -1259,35 +1476,41 @@ def evaluate(
     work_dir = Path(output_dir).resolve() if output_dir is not None else ipc_dir
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    main_handle: Optional[_PlannerHandle] = None
-    grasp_handle: Optional[_PlannerHandle] = None
+    main_pool: Optional[_PlannerPool] = None
+    grasp_pool: Optional[_PlannerPool] = None
 
     try:
         if track_e == Track.GRASP_PLANNING:
-            grasp_handle = _PlannerHandle(
+            grasp_pool = _PlannerPool(
                 planner,
                 isolation=iso_e,
                 require_rpc=use_isaacgym,
                 work_dir=ipc_dir,
                 label="grasp_planner",
                 docker_gpus=docker_gpus,
+                planner_workers=planner_workers,
+                planner_gpus=planner_gpus,
             )
-            main_handle = _PlannerHandle(
+            main_pool = _PlannerPool(
                 resolved_motion_planner,
                 isolation=iso_e,
                 require_rpc=use_isaacgym,
                 work_dir=ipc_dir,
                 label="motion_planner",
                 docker_gpus=docker_gpus,
+                planner_workers=motion_planner_workers,
+                planner_gpus=motion_planner_gpus,
             )
         else:
-            main_handle = _PlannerHandle(
+            main_pool = _PlannerPool(
                 planner,
                 isolation=iso_e,
                 require_rpc=use_isaacgym,
                 work_dir=ipc_dir,
                 label="planner",
                 docker_gpus=docker_gpus,
+                planner_workers=planner_workers,
+                planner_gpus=planner_gpus,
             )
 
         if use_isaacgym:
@@ -1299,8 +1522,8 @@ def evaluate(
             tasks, trajectories, phases_ev, partial_log, replay_bundle, sim_inv = _run_isaacgym_backend(
                 evaluator_root=eval_root_p,
                 ig_python=ig_py_p,
-                planner_handle=main_handle,
-                grasp_handle=grasp_handle,
+                planner_handle=main_pool.primary_handle,
+                grasp_handle=grasp_pool.primary_handle if grasp_pool is not None else None,
                 auditor=auditor,
                 scene_plan=scene_plan,
                 track=track_e,
@@ -1339,8 +1562,8 @@ def evaluate(
             tasks, trajectories, phases_ev, partial_log, replay_bundle, sim_inv = _run_sim_backend(
                 _factory,
                 shared_sim=shared_sim,
-                planner_handle=main_handle,
-                grasp_handle=grasp_handle,
+                planner_pool=main_pool,
+                grasp_pool=grasp_pool,
                 auditor=auditor,
                 audit_verified=audit_verified,
                 scene_plan=scene_plan,
@@ -1355,11 +1578,15 @@ def evaluate(
             )
 
         summary = summarize_tasks(tasks, track=track_e)
-        primary_handle = grasp_handle if grasp_handle is not None else main_handle
+        primary_pool = grasp_pool if grasp_pool is not None else main_pool
         resolved_name = method_name or (
-            primary_handle.handshake.get("source", {}).get("name")
-            or primary_handle.handshake.get("source", {}).get("class")
+            primary_pool.handshake.get("source", {}).get("name")
+            or primary_pool.handshake.get("source", {}).get("class")
             or "unnamed_method"
+        )
+        shared_gpu = bool(
+            primary_pool.shared_gpu_concurrency
+            or (main_pool is not None and main_pool.shared_gpu_concurrency)
         )
         meta: dict[str, Any] = {
             "submission_id": submission_id or f"{resolved_name}_{obs_e.value}_{uuid.uuid4().hex[:6]}",
@@ -1368,17 +1595,24 @@ def evaluate(
             "observation": obs_e.value,
             "budget_s": float(budget_s),
             "isolation": iso_e.value,
-            "isolation_effective": primary_handle.isolation_effective,
+            "isolation_effective": primary_pool.isolation_effective,
+            "planner_workers": int(primary_pool.size),
+            "shared_gpu_concurrency": shared_gpu,
             "retime_profile": retime_e.value,
             "backend": sim_inv.get("backend", str(backend)),
             "audit_robot_meshes_verified": bool(audit_verified),
             "protocol_version": PROTOCOL_VERSION,
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
             "hardware": collect_hardware_info(),
-            "planner_handshake": primary_handle.handshake,
+            "planner_handshake": primary_pool.handshake,
         }
+        if primary_pool.gpu_assignments is not None:
+            meta["planner_gpus"] = list(primary_pool.gpu_assignments)
         if track_e == Track.GRASP_PLANNING:
-            meta["fixed_motion_planner"] = main_handle.handshake.get("source", {})
+            meta["fixed_motion_planner"] = main_pool.handshake.get("source", {})
+            meta["motion_planner_workers"] = int(main_pool.size)
+            if main_pool.gpu_assignments is not None:
+                meta["motion_planner_gpus"] = list(main_pool.gpu_assignments)
 
         report = EvalReport(
             meta=meta,
@@ -1396,10 +1630,10 @@ def evaluate(
             report.save_submission(output_dir, sign_key=sign_key)
         return report
     finally:
-        if main_handle is not None:
-            main_handle.close()
-        if grasp_handle is not None:
-            grasp_handle.close()
+        if main_pool is not None:
+            main_pool.close()
+        if grasp_pool is not None:
+            grasp_pool.close()
         tmp_ctx.cleanup()
 
 
