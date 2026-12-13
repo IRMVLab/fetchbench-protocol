@@ -10,6 +10,17 @@ Open-source evaluation toolkit, zero-leakage RPC protocol, MuJoCo/IsaacGym runti
 
 Replace duplicated simulator glue, divergent FCL auditors, and ad-hoc RPC servers with **one import and one call**.
 
+### Why FetchBench++? (Addressing Original FetchBench Limitations)
+
+[FetchBench (CoRL 2024)](https://proceedings.mlr.press/v270/han25a.html) pioneered cluttered robot fetching evaluation, but deploying it as a fair, fast community benchmark revealed four practical bottlenecks that **FetchBench++ (`fetchbench-protocol v2.0`)** resolves:
+
+| Bottleneck in Original FetchBench | What FetchBench++ (`v2.0`) Fixes |
+|---|---|
+| **Deprecated & slow runtime**: Python 3.8 Isaac Gym, serial evaluation (~15–40 min / 52 tasks), tightly coupled cuRobo v0.6 scripts | **~99 s (~1.6 min) full 52-task run** via 8-worker MuJoCo on modern Python 3.10+ (`92.5–107.4 s` for cuRoboV2/GraspGen, `101.5–126.1 s` for VAMP, `198.5 s` for OMPL Mesh); one-line `fb.evaluate(...)` with pluggable `mujoco` / `isaacgym` backends |
+| **"Dirty successes" via wall clipping**: scores only `z, x, e`; robot links can penetrate shelves/dividers without triggering `e` | **`< 1 s` C++17 FCL 0.7 `ExactMeshAuditor`** across all 52 tasks against SHA-256-locked FR3 `collision_cvx/*.obj`, static scene CAD, self-collision & carried objects (`2,829×` faster FR3 FK) → strict zero-collision **`StrictCF`** |
+| **Physics & leakage bugs**: PhysX settling drops, GT Mesh IK collision leakage inside PointCloud mode (`FetchPtdCurobo`), mismatched `attach_object_z_offset` (`2.5 mm` vs `7 mm`), negative timing bug | **`0/52` settling drops** (`max Δz = 0.31 mm`, clean **52/52** denominator), strict Partial-PC zero-leakage egress gate + Ed25519 receipts, unified `2.5 mm` offset, and evaluator-owned monotonic wall clock |
+| **Coupled evaluation & coarse metrics**: no standardized 3-track decoupling or failure diagnostics | Clean **3-track protocol** (Track A Motion, Track B Grasp with locked open-source OMPL `RRT-Connect`, Track C Joint) + chronological **7-bucket failure attribution** + 1080P MP4 replay export |
+
 ---
 
 ## Architecture & Repository Boundary

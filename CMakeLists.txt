@@ -11,6 +11,13 @@ find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(OpenMP)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FCL REQUIRED IMPORTED_TARGET fcl)
+# Ubuntu's libfcl-dev ships `-std=c++11` in fcl.pc Cflags, which overrides
+# CMAKE_CXX_STANDARD 17 on GCC/Clang when propagated via PkgConfig::FCL.
+get_target_property(_fcl_opts PkgConfig::FCL INTERFACE_COMPILE_OPTIONS)
+if(_fcl_opts)
+    list(FILTER _fcl_opts EXCLUDE REGEX "^-std=")
+    set_target_properties(PkgConfig::FCL PROPERTIES INTERFACE_COMPILE_OPTIONS "${_fcl_opts}")
+endif()
 
 # Pure C++ core shared library + C ABI (usable from Python 3.8 ig_worker via ctypes AND Python 3.10+ pybind11)
 add_library(fetchbench_core SHARED
@@ -37,6 +44,7 @@ if(OpenMP_CXX_FOUND)
     target_compile_definitions(fetchbench_core PRIVATE FB_HAS_OPENMP=1)
 endif()
 
+target_compile_features(fetchbench_core PUBLIC cxx_std_17)
 target_compile_options(fetchbench_core PRIVATE
     -O3
     -Wall

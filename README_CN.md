@@ -10,6 +10,17 @@
 
 告别重复的仿真胶水代码、口径不一的碰撞审计脚本与零散的 RPC 服务——只需**一行 `import`、一行开跑**。
 
+### 为什么要发展 FetchBench++？（针对原 FetchBench 的核心痛点）
+
+原始 [FetchBench（CoRL 2024）](https://proceedings.mlr.press/v270/han25a.html) 开创了杂乱受限空间抓取取物基准，但在实际科研复现与公平打榜中暴露出四个关键瓶颈，**FetchBench++（`fetchbench-protocol v2.0`）** 逐一给出工程级解法：
+
+| 原版 FetchBench 的痛点 | FetchBench++（`v2.0`）的改进 |
+|---|---|
+| **环境老旧且评测极慢**：绑定已停更的 Python 3.8 Isaac Gym，串行跑完 52 题需 15–40 分钟，脚本与 cuRobo v0.6 强耦合 | **全量 52 题仅需约 `99 秒`（~1.6 分钟）**：现代 Python 3.10+ 8 路并行 MuJoCo（单卡 RTX 4090：`cuRoboV2`/`GraspGen` `92.5–107.4 s`，`VAMP` `101.5–126.1 s`，`OMPL Mesh` `198.5 s`），一行 `fb.evaluate(...)` 支持 `mujoco` / `isaacgym` 双后端 |
+| **穿模“假成功”漏检**：仅按 `z, x, e` 判分，机械臂直接穿透书架隔板或桌体只要未碰倒干扰物仍算成功 | **全量 52 题 `< 1 秒` C++17 FCL 0.7 精确网格审计**：逐帧比对 SHA-256 锁定 FR3 `collision_cvx/*.obj`、静态场景 CAD、自碰撞与手持物（FK 加速 `2,829×`），给出严格零碰撞指标 **`StrictCF`** |
+| **物理掉落与观测泄露 Bug**：PhysX 静置掉落、`FetchPtdCurobo` 点云模式下泄露 GT Mesh IK 碰撞、`attach_object_z_offset` 不一致（`2.5 mm` vs `7 mm`）、负数计时 Bug | **开局零掉落 `0/52`**（最大目标 Δz = `0.31 mm`，干净的 **52/52** 主分母）、严格 Partial-PC 零泄露隔离闸门 + Ed25519 签名回执、统一 `2.5 mm` 偏移与评测端单调时钟计时 |
+| **赛道耦合、缺少归因诊断**：抓取与运动脚本强绑定，缺少可复现的统一 Track B 规划器与细粒度失败诊断 | 清晰解耦 **三赛道协议**（Track A 运动、Track B 抓取 + 开源锁定 OMPL `RRT-Connect`、Track C 联合）+ 时序 **7 桶失败归因** + 一键 1080P MP4 回放视频导出 |
+
 ---
 
 ## 架构设计与仓库边界
