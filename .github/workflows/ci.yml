@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +21,7 @@ jobs:
       - name: Install C++17 / FCL / FFmpeg prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake libfcl-dev libeigen3-dev libssl-dev pkg-config ffmpeg libosmesa6-dev libgl1-mesa-glx
+          sudo apt-get install -y build-essential cmake libfcl-dev libeigen3-dev libssl-dev pkg-config ffmpeg libgl1 libegl1 libosmesa6-dev
       - name: Build and install package with dev extras
         run: |
           python -m pip install --upgrade pip
