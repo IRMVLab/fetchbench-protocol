@@ -97,7 +97,7 @@ class VAMPPlannerAdapter(fb.Planner):
             self._vamp = vamp
         if self._use_curobo_ik and self._ik_helper is None:
             try:
-                from examples.curobo_v2_adapter import CuRoboV2FastPlanner
+                from examples.curobo_v2_fast_adapter import CuRoboV2FastPlanner
 
                 self._ik_helper = CuRoboV2FastPlanner(enable_graph=False)
                 self._ik_helper.warmup()

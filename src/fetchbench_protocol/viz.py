@@ -306,10 +306,12 @@ def export_video(
             if cc and cc not in codec_candidates:
                 codec_candidates.append(cc)
 
+        used_codec = ""
         for cc in codec_candidates:
             cand = cv2.VideoWriter(str(out_p), cv2.VideoWriter_fourcc(*cc), float(fps), (w_i, h_i))
             if cand.isOpened():
                 vw = cand
+                used_codec = cc
                 break
             cand.release()
         if vw is None:
@@ -355,15 +357,28 @@ def export_video(
             loop=0,
         )
     else:
-        # Optional faststart moov-atom relocation when ffmpeg is present (harmless no-op if absent)
+        # When ffmpeg is present, transcode non-H.264 fallback (e.g. mp4v from headless OpenCV wheels)
+        # to universal browser/VLC-playable H.264 (avc1) + faststart; otherwise relocate moov atom only.
         ffmpeg_bin = shutil.which("ffmpeg")
         if ffmpeg_bin is not None and out_p.is_file() and out_p.stat().st_size > 0:
             tmp_mp4 = out_p.with_name(f".{out_p.stem}.faststart{out_p.suffix}")
-            proc = subprocess.run(
-                [ffmpeg_bin, "-y", "-v", "error", "-i", str(out_p), "-c", "copy", "-movflags", "+faststart", str(tmp_mp4)],
-                capture_output=True,
-                check=False,
+            need_h264 = (codec in ("avc1", "H264")) and (used_codec not in ("avc1", "H264"))
+            cmd_primary = (
+                [
+                    ffmpeg_bin, "-y", "-v", "error", "-i", str(out_p),
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "fast",
+                    "-movflags", "+faststart", str(tmp_mp4),
+                ]
+                if need_h264
+                else [ffmpeg_bin, "-y", "-v", "error", "-i", str(out_p), "-c", "copy", "-movflags", "+faststart", str(tmp_mp4)]
             )
+            proc = subprocess.run(cmd_primary, capture_output=True, check=False)
+            if proc.returncode != 0 and need_h264:
+                proc = subprocess.run(
+                    [ffmpeg_bin, "-y", "-v", "error", "-i", str(out_p), "-c", "copy", "-movflags", "+faststart", str(tmp_mp4)],
+                    capture_output=True,
+                    check=False,
+                )
             if proc.returncode == 0 and tmp_mp4.is_file() and tmp_mp4.stat().st_size > 0:
                 tmp_mp4.replace(out_p)
             elif tmp_mp4.exists():

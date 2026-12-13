@@ -70,7 +70,7 @@ def test_vamp_graspgen_curobo_and_e2e_adapters_interface(tmp_path: Path) -> None
     gp = gg_mod.GraspGenPlanner(gripper_cfg_path=fake_cfg)
     assert gp.identity()["name"] == "graspgen_franka_panda"
 
-    cu_mod = _load_example_module("curobo_v2_adapter.py")
+    cu_mod = _load_example_module("curobo_v2_fast_adapter.py")
     assert issubclass(cu_mod.CuRoboV2FastPlanner, fb.Planner)
     cp = cu_mod.CuRoboV2FastPlanner()
     assert cp.identity()["sphere_count"] == 1451

@@ -16,7 +16,7 @@
 
 | 原版 FetchBench 的痛点 | FetchBench++（`v2.0`）的改进 |
 |---|---|
-| **环境老旧且评测极慢**：绑定已停更的 Python 3.8 Isaac Gym，串行跑完 52 题需 15–40 分钟，脚本与 cuRobo v0.6 强耦合 | **全量 52 题仅需约 `99 秒`（~1.6 分钟）**：现代 Python 3.10+ 8 路并行 MuJoCo（单卡 RTX 4090：`cuRoboV2`/`GraspGen` `92.5–107.4 s`，`VAMP` `101.5–126.1 s`，`OMPL Mesh` `198.5 s`），一行 `fb.evaluate(...)` 支持 `mujoco` / `isaacgym` 双后端 |
+| **环境老旧且评测极慢**：绑定已停更的 Python 3.8 Isaac Gym，串行跑完 52 题需 15–40 分钟，脚本与 cuRobo v0.6 强耦合 | **全量 52 题仅需约 `99 秒`（~1.6 分钟）**：现代 Python 3.10+ 8 路并行 MuJoCo（单卡 RTX 4090：`curobo_v2_fast`/`GraspGen` `92.5–107.4 s`，`VAMP` `101.5–126.1 s`，`OMPL Mesh` `198.5 s`），一行 `fb.evaluate(...)` 支持 `mujoco` / `isaacgym` 双后端 |
 | **穿模“假成功”漏检**：仅按 `z, x, e` 判分，机械臂直接穿透书架隔板或桌体只要未碰倒干扰物仍算成功 | **全量 52 题 `< 1 秒` C++17 FCL 0.7 精确网格审计**：逐帧比对 SHA-256 锁定 FR3 `collision_cvx/*.obj`、静态场景 CAD、自碰撞与手持物（FK 加速 `2,829×`），给出严格零碰撞指标 **`StrictCF`** |
 | **物理掉落与观测泄露 Bug**：PhysX 静置掉落、`FetchPtdCurobo` 点云模式下泄露 GT Mesh IK 碰撞、`attach_object_z_offset` 不一致（`2.5 mm` vs `7 mm`）、负数计时 Bug | **开局零掉落 `0/52`**（最大目标 Δz = `0.31 mm`，干净的 **52/52** 主分母）、严格 Partial-PC 零泄露隔离闸门 + Ed25519 签名回执、统一 `2.5 mm` 偏移与评测端单调时钟计时 |
 | **赛道耦合、缺少归因诊断**：抓取与运动脚本强绑定，缺少可复现的统一 Track B 规划器与细粒度失败诊断 | 清晰解耦 **三赛道协议**（Track A 运动、Track B 抓取 + 开源锁定 OMPL `RRT-Connect`、Track C 联合）+ 时序 **7 桶失败归因** + 一键 1080P MP4 回放视频导出 |
@@ -84,7 +84,7 @@ report.export_video("demo.mp4")    # 1080P H.264 (avc1) +faststart MP4
 |---|---|---|
 | [`examples/minimal_quickstart.py`](examples/minimal_quickstart.py) | Track A/C | 无 GPU 极速入门示例（`DryRunSimBackend` / `MuJoCoSimBackend`） |
 | [`examples/ompl_adapter.py`](examples/ompl_adapter.py) | Track A | 通用 C++ OMPL 适配器（`--planner RRTConnect\|PRM\|BITstar\|...`，FCL 网格 / 5 mm 体素点云） |
-| [`examples/curobo_v2_adapter.py`](examples/curobo_v2_adapter.py) | Track A/C | NVIDIA cuRoboV2 适配器（内置 SHA-256 校验的 1,451 球保守 FR3 模型） |
+| [`examples/curobo_v2_fast_adapter.py`](examples/curobo_v2_fast_adapter.py) | Track A/C | NVIDIA `curobo_v2_fast` 适配器（`CuRoboV2FastPlanner`，内置 SHA-256 校验的 1,451 球保守 FR3 模型） |
 | [`examples/vamp_adapter.py`](examples/vamp_adapter.py) | Track A | KavrakiLab VAMP SIMD + CAPT 适配器（`vamp.panda.rrtc` + `vamp.Attachment`） |
 | [`examples/graspgen_adapter.py`](examples/graspgen_adapter.py) | Track B | 官方 NVIDIA GraspGen（`graspgen_franka_panda`）适配器 |
 | [`examples/e2e_policy_template.py`](examples/e2e_policy_template.py) | Track C | 联合抓取-运动优化 / VLA / 端到端策略极简模板 |
@@ -106,16 +106,16 @@ report.export_video("demo.mp4")    # 1080P H.264 (avc1) +faststart MP4
 
 | 赛道 / 方法 | 观测模态 | 全量耗时 (52题) | 中位规划耗时 | Official `z&x&e` | Fetch `z&x` | **StrictCF (零碰撞)** | 精确网格碰撞 `A/R` | 文献对标说明 |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| **Track C: `GraspGen + cuRoboV2 (1,451 球)`** | `mesh` | `107.4 s` | `775 ms` | 25/52 (48.1%) | 26/52 (50.0%) | **22/52 (42.3%)** | **0 / 3** | — |
+| **Track C: `GraspGen + curobo_v2_fast (1,451 球)`** | `mesh` | `107.4 s` | `775 ms` | 25/52 (48.1%) | 26/52 (50.0%) | **22/52 (42.3%)** | **0 / 3** | — |
 | | `full_pc` | `99.9 s` | `1017 ms` | 20/52 (38.5%) | **22/52 (42.3%)** | **17/52 (32.7%)** | 4 / 7 | 对标 GraspGen Fig. 4 Complete-PC：**`41.2%`** |
 | | `partial_pc` | `128.4 s` | `1279 ms` | 9/52 (17.3%) | 11/52 (21.2%) | 4/52 (7.7%) | 3 / 20 | 严格零 GT 泄露局部点云 |
 | **Track A: `OMPL RRTConnect`** *(FCL / 5mm)* | `mesh` | `198.5 s` | `1029 ms` | 25/52 (48.1%) | **27/52 (51.9%)** | **21/52 (40.4%)** | 1 / 5 | 对标 FetchBench Table 3 `GA-Mesh-RRTConnect`：**`52.9%`** |
 | | `full_pc` | `420.3 s` | `3146 ms` | 15/52 (28.8%) | **17/52 (32.7%)** | 10/52 (19.2%) | 11 / 6 | 对标 FetchBench Table 3 `GA-Ptd-RRTConnect`：**`30.6%`** |
 | | `partial_pc` | `335.5 s` | `5954 ms` | 19/52 (36.5%) | 20/52 (38.5%) | 9/52 (17.3%) | 4 / 18 | 检出 10 例遮挡墙体穿模“假成功” |
-| **Track A: `cuRoboV2 (1,451 定制球)`** | `mesh` | **`98.7 s`** | `481 ms` | 23/52 (44.2%) | **25/52 (48.1%)** | **20/52 (38.5%)** | **0 / 4** | 对标 GraspGen Fig. 4 Oracle `GA-Mesh-CuRobo`：**`49.4%`** |
+| **Track A: `curobo_v2_fast (1,451 定制球)`** | `mesh` | **`98.7 s`** | `481 ms` | 23/52 (44.2%) | **25/52 (48.1%)** | **20/52 (38.5%)** | **0 / 4** | 对标 GraspGen Fig. 4 Oracle `GA-Mesh-CuRobo`：**`49.4%`** |
 | | `full_pc` | `99.7 s` | `419 ms` | 17/52 (32.7%) | 21/52 (40.4%) | 12/52 (23.1%) | 5 / 7 | — |
 | | `partial_pc` | `119.8 s` | `758 ms` | 24/52 (46.2%) | 25/52 (48.1%) | **14/52 (26.9%)** | 1 / 16 | Track A `partial_pc` 最高 StrictCF |
-| **Track A: `cuRoboV2 (61 官方球)`** | `mesh` | `100.9 s` | `558 ms` | 21/52 (40.4%) | 23/52 (44.2%) | 16/52 (30.8%) | 4 / 4 | 较 1,451 球下降 `-7.7 pp`（`link6`/`hand` 漏检） |
+| **Track A: `curobo_v2_fast (61 官方球)`** | `mesh` | `100.9 s` | `558 ms` | 21/52 (40.4%) | 23/52 (44.2%) | 16/52 (30.8%) | 4 / 4 | 较 1,451 球下降 `-7.7 pp`（`link6`/`hand` 漏检） |
 | | `full_pc` | `92.5 s` | `398 ms` | 20/52 (38.5%) | 22/52 (42.3%) | 13/52 (25.0%) | 11 / 10 | 精确网格审计检出 21 例碰撞 |
 | | `partial_pc` | `133.4 s` | `710 ms` | 19/52 (36.5%) | 19/52 (36.5%) | 12/52 (23.1%) | 7 / 26 | 精确网格审计检出 33 例碰撞 |
 | **Track A: `VAMP (vamp.panda.rrtc)`** | `mesh` | `126.1 s` | `847 ms` | 20/52 (38.5%) | 21/52 (40.4%) | 17/52 (32.7%) | 4 / 2 | 纯规划最快（中位 `237 ms`）；暴露 `j6` 限位差异 |

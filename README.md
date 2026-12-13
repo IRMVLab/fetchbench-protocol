@@ -16,7 +16,7 @@ Replace duplicated simulator glue, divergent FCL auditors, and ad-hoc RPC server
 
 | Bottleneck in Original FetchBench | What FetchBench++ (`v2.0`) Fixes |
 |---|---|
-| **Deprecated & slow runtime**: Python 3.8 Isaac Gym, serial evaluation (~15–40 min / 52 tasks), tightly coupled cuRobo v0.6 scripts | **~99 s (~1.6 min) full 52-task run** via 8-worker MuJoCo on modern Python 3.10+ (`92.5–107.4 s` for cuRoboV2/GraspGen, `101.5–126.1 s` for VAMP, `198.5 s` for OMPL Mesh); one-line `fb.evaluate(...)` with pluggable `mujoco` / `isaacgym` backends |
+| **Deprecated & slow runtime**: Python 3.8 Isaac Gym, serial evaluation (~15–40 min / 52 tasks), tightly coupled cuRobo v0.6 scripts | **~99 s (~1.6 min) full 52-task run** via 8-worker MuJoCo on modern Python 3.10+ (`92.5–107.4 s` for `curobo_v2_fast` / GraspGen, `101.5–126.1 s` for VAMP, `198.5 s` for OMPL Mesh); one-line `fb.evaluate(...)` with pluggable `mujoco` / `isaacgym` backends |
 | **"Dirty successes" via wall clipping**: scores only `z, x, e`; robot links can penetrate shelves/dividers without triggering `e` | **`< 1 s` C++17 FCL 0.7 `ExactMeshAuditor`** across all 52 tasks against SHA-256-locked FR3 `collision_cvx/*.obj`, static scene CAD, self-collision & carried objects (`2,829×` faster FR3 FK) → strict zero-collision **`StrictCF`** |
 | **Physics & leakage bugs**: PhysX settling drops, GT Mesh IK collision leakage inside PointCloud mode (`FetchPtdCurobo`), mismatched `attach_object_z_offset` (`2.5 mm` vs `7 mm`), negative timing bug | **`0/52` settling drops** (`max Δz = 0.31 mm`, clean **52/52** denominator), strict Partial-PC zero-leakage egress gate + Ed25519 receipts, unified `2.5 mm` offset, and evaluator-owned monotonic wall clock |
 | **Coupled evaluation & coarse metrics**: no standardized 3-track decoupling or failure diagnostics | Clean **3-track protocol** (Track A Motion, Track B Grasp with locked open-source OMPL `RRT-Connect`, Track C Joint) + chronological **7-bucket failure attribution** + 1080P MP4 replay export |
@@ -84,7 +84,7 @@ report.export_video("demo.mp4")    # 1080P H.264 (avc1) +faststart MP4
 |---|---|---|
 | [`examples/minimal_quickstart.py`](examples/minimal_quickstart.py) | Track A/C | Zero-GPU CPU quickstart (`DryRunSimBackend` / `MuJoCoSimBackend`) |
 | [`examples/ompl_adapter.py`](examples/ompl_adapter.py) | Track A | Generic C++ OMPL adapter (`--planner RRTConnect\|PRM\|BITstar\|...`, FCL Mesh / 5 mm voxel PC) |
-| [`examples/curobo_v2_adapter.py`](examples/curobo_v2_adapter.py) | Track A/C | NVIDIA cuRoboV2 adapter with SHA-256-verified 1,451-sphere conservative FR3 model |
+| [`examples/curobo_v2_fast_adapter.py`](examples/curobo_v2_fast_adapter.py) | Track A/C | NVIDIA `curobo_v2_fast` adapter (`CuRoboV2FastPlanner`) with SHA-256-verified 1,451-sphere conservative FR3 model |
 | [`examples/vamp_adapter.py`](examples/vamp_adapter.py) | Track A | KavrakiLab VAMP SIMD + CAPT adapter (`vamp.panda.rrtc` + `vamp.Attachment`) |
 | [`examples/graspgen_adapter.py`](examples/graspgen_adapter.py) | Track B | Official NVIDIA GraspGen (`graspgen_franka_panda`) adapter |
 | [`examples/e2e_policy_template.py`](examples/e2e_policy_template.py) | Track C | Minimal template for joint grasp-motion optimizers / VLA / end-to-end policies |
@@ -106,16 +106,16 @@ Measured on official FetchBench `public52` (13 scenes × 4 tasks, 780 total task
 
 | Track / Method | Obs | Wall (52 tasks) | Med Plan | Official `z&x&e` | Fetch `z&x` | **StrictCF (0-col)** | GT Col `A/R` | Literature Reference |
 |---|---|---:|---:|---:|---:|---:|---:|---|
-| **Track C: `GraspGen + cuRoboV2 (1,451 sph)`** | `mesh` | `107.4 s` | `775 ms` | 25/52 (48.1%) | 26/52 (50.0%) | **22/52 (42.3%)** | **0 / 3** | — |
+| **Track C: `GraspGen + curobo_v2_fast (1,451 sph)`** | `mesh` | `107.4 s` | `775 ms` | 25/52 (48.1%) | 26/52 (50.0%) | **22/52 (42.3%)** | **0 / 3** | — |
 | | `full_pc` | `99.9 s` | `1017 ms` | 20/52 (38.5%) | **22/52 (42.3%)** | **17/52 (32.7%)** | 4 / 7 | GraspGen Fig. 4 Complete-PC: **`41.2%`** |
 | | `partial_pc` | `128.4 s` | `1279 ms` | 9/52 (17.3%) | 11/52 (21.2%) | 4/52 (7.7%) | 3 / 20 | Strict zero-GT-leakage partial PC |
 | **Track A: `OMPL RRTConnect`** *(FCL / 5mm)* | `mesh` | `198.5 s` | `1029 ms` | 25/52 (48.1%) | **27/52 (51.9%)** | **21/52 (40.4%)** | 1 / 5 | FetchBench Table 3 `GA-Mesh-RRTConnect`: **`52.9%`** |
 | | `full_pc` | `420.3 s` | `3146 ms` | 15/52 (28.8%) | **17/52 (32.7%)** | 10/52 (19.2%) | 11 / 6 | FetchBench Table 3 `GA-Ptd-RRTConnect`: **`30.6%`** |
 | | `partial_pc` | `335.5 s` | `5954 ms` | 19/52 (36.5%) | 20/52 (38.5%) | 9/52 (17.3%) | 4 / 18 | Exposes 10 occluded-wall dirty successes |
-| **Track A: `cuRoboV2 (1,451 custom sph)`** | `mesh` | **`98.7 s`** | `481 ms` | 23/52 (44.2%) | **25/52 (48.1%)** | **20/52 (38.5%)** | **0 / 4** | GraspGen Fig. 4 Oracle `GA-Mesh-CuRobo`: **`49.4%`** |
+| **Track A: `curobo_v2_fast (1,451 custom sph)`** | `mesh` | **`98.7 s`** | `481 ms` | 23/52 (44.2%) | **25/52 (48.1%)** | **20/52 (38.5%)** | **0 / 4** | GraspGen Fig. 4 Oracle `GA-Mesh-CuRobo`: **`49.4%`** |
 | | `full_pc` | `99.7 s` | `419 ms` | 17/52 (32.7%) | 21/52 (40.4%) | 12/52 (23.1%) | 5 / 7 | — |
 | | `partial_pc` | `119.8 s` | `758 ms` | 24/52 (46.2%) | 25/52 (48.1%) | **14/52 (26.9%)** | 1 / 16 | Highest Track A `partial_pc` StrictCF |
-| **Track A: `cuRoboV2 (61 official sph)`** | `mesh` | `100.9 s` | `558 ms` | 21/52 (40.4%) | 23/52 (44.2%) | 16/52 (30.8%) | 4 / 4 | `-7.7 pp` StrictCF vs 1,451-sph (`link6`/`hand` misses) |
+| **Track A: `curobo_v2_fast (61 official sph)`** | `mesh` | `100.9 s` | `558 ms` | 21/52 (40.4%) | 23/52 (44.2%) | 16/52 (30.8%) | 4 / 4 | `-7.7 pp` StrictCF vs 1,451-sph (`link6`/`hand` misses) |
 | | `full_pc` | `92.5 s` | `398 ms` | 20/52 (38.5%) | 22/52 (42.3%) | 13/52 (25.0%) | 11 / 10 | 21 exact-mesh collisions caught |
 | | `partial_pc` | `133.4 s` | `710 ms` | 19/52 (36.5%) | 19/52 (36.5%) | 12/52 (23.1%) | 7 / 26 | 33 exact-mesh collisions caught |
 | **Track A: `VAMP (vamp.panda.rrtc)`** | `mesh` | `126.1 s` | `847 ms` | 20/52 (38.5%) | 21/52 (40.4%) | 17/52 (32.7%) | 4 / 2 | Fastest pure planning (`237 ms` med); flags `j6` limit |

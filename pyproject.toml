@@ -40,6 +40,7 @@ mujoco = [
 ]
 viz = [
     "opencv-python-headless>=4.8,<5",
+    "pillow>=10,<12",
 ]
 ompl = [
     "ompl>=2.0",
@@ -53,6 +54,7 @@ all = [
     "h5py>=3.10,<4",
     "scipy>=1.11,<2",
     "opencv-python-headless>=4.8,<5",
+    "pillow>=10,<12",
 ]
 dev = [
     "pytest>=8,<10",
@@ -62,6 +64,7 @@ dev = [
     "h5py>=3.10,<4",
     "scipy>=1.11,<2",
     "opencv-python-headless>=4.8,<5",
+    "pillow>=10,<12",
 ]
 
 [project.urls]

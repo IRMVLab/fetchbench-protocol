@@ -25,8 +25,8 @@ from fetchbench_protocol.constants import (
 from fetchbench_protocol.planners import ompl_rrtconnect as rrt_mod
 from fetchbench_protocol.runtime.orchestrator import _pq7_to_T, _solve_fr3_dls_ik
 
-_CUROBO_ADAPTER_PATH = Path(__file__).resolve().parents[1] / "examples" / "curobo_v2_adapter.py"
-_cu_spec = importlib.util.spec_from_file_location("fb_example_curobo_v2_adapter", str(_CUROBO_ADAPTER_PATH))
+_CUROBO_ADAPTER_PATH = Path(__file__).resolve().parents[1] / "examples" / "curobo_v2_fast_adapter.py"
+_cu_spec = importlib.util.spec_from_file_location("fb_example_curobo_v2_fast_adapter", str(_CUROBO_ADAPTER_PATH))
 assert _cu_spec is not None and _cu_spec.loader is not None
 cmod = importlib.util.module_from_spec(_cu_spec)
 _cu_spec.loader.exec_module(cmod)
@@ -770,14 +770,33 @@ def test_welded_concave_shelf_decomposition_prevents_mujoco_start_drop(tmp_path:
     import trimesh
     from fetchbench_protocol.runtime.assets import _split_obj_for_mujoco
 
-    # Build a SINGLE WELDED non-convex U-channel (1 connected component!) using extrusion of a U-profile polygon
-    from shapely.geometry import Polygon
-
-    u_poly = Polygon([
-        (-0.12, 0.0), (0.12, 0.0), (0.12, 0.18), (0.10, 0.18),
-        (0.10, 0.02), (-0.10, 0.02), (-0.10, 0.18), (-0.12, 0.18),
-    ])
-    u_mesh = trimesh.creation.extrude_polygon(u_poly, height=0.20)
+    # Build a SINGLE WELDED non-convex U-channel (1 connected component!) directly in NumPy (zero shapely dep):
+    # U-profile ring in XY (CCW):
+    #   0:(-0.12,0.00), 1:(0.12,0.00), 2:(0.12,0.18), 3:(0.10,0.18),
+    #   4:(0.10,0.02),  5:(-0.10,0.02), 6:(-0.10,0.18), 7:(-0.12,0.18)
+    ring_xy = np.array([
+        [-0.12, 0.00], [0.12, 0.00], [0.12, 0.18], [0.10, 0.18],
+        [0.10, 0.02], [-0.10, 0.02], [-0.10, 0.18], [-0.12, 0.18],
+    ], dtype=np.float64)
+    v_bot = np.column_stack([ring_xy, np.zeros(8, dtype=np.float64)])
+    v_top = np.column_stack([ring_xy, np.full(8, 0.20, dtype=np.float64)])
+    verts = np.vstack([v_bot, v_top])
+    # Exact 6-triangle ear triangulation of the U-polygon (CCW for +Z top cap)
+    cap_ccw = [
+        [0, 1, 4], [0, 4, 5],  # base bar
+        [1, 2, 3], [1, 3, 4],  # right wall
+        [0, 5, 6], [0, 6, 7],  # left wall
+    ]
+    faces: list[list[int]] = []
+    for a, b, c in cap_ccw:
+        faces.append([a + 8, b + 8, c + 8])  # top (+Z)
+        faces.append([a, c, b])              # bottom (-Z)
+    for i in range(8):
+        j = (i + 1) % 8
+        faces.append([i, j, j + 8])
+        faces.append([i, j + 8, i + 8])
+    u_mesh = trimesh.Trimesh(vertices=verts, faces=np.asarray(faces, dtype=np.int64), process=True)
+    assert u_mesh.is_watertight
     assert len(u_mesh.split(only_watertight=False)) == 1
     assert not u_mesh.is_convex
 
