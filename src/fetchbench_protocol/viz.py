@@ -366,7 +366,7 @@ def export_video(
             cmd_primary = (
                 [
                     ffmpeg_bin, "-y", "-v", "error", "-i", str(out_p),
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "fast",
+                    "-c:v", "libx264", "-tag:v", "avc1", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "fast",
                     "-movflags", "+faststart", str(tmp_mp4),
                 ]
                 if need_h264

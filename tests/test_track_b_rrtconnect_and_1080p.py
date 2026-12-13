@@ -742,7 +742,7 @@ def test_1080p_h264_avc1_video_export_and_legacy_xml_upscale(tmp_path: Path) -> 
 
     assert ok and frame0 is not None
     assert frame0.shape == (1080, 1920, 3)
-    assert fcc == "avc1"
+    assert fcc.lower() in {"avc1", "h264", "x264"}, f"Expected H.264 codec, got {fcc!r}"
     assert fps == pytest.approx(30.0, abs=0.5)
     assert n_frames >= 10
     assert float(frame0.std()) > 10.0

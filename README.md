@@ -10,6 +10,12 @@ Open-source evaluation toolkit, zero-leakage RPC protocol, MuJoCo/IsaacGym runti
 
 Replace duplicated simulator glue, divergent FCL auditors, and ad-hoc RPC servers with **one import and one call**.
 
+<p align="center">
+  <img src="docs/assets/showcase_4cat_strictcf.gif" alt="FetchBench++ StrictCF Zero-Collision Rollouts across On Table, In Drawer, On Shelf, and In Basket" width="88%">
+  <br>
+  <em>Top verified <code>StrictCF</code> zero-collision rollouts (<code>GraspGen + curobo_v2_fast (1,451 sph)</code>, 22/52 = 42.3% StrictCF, 0/52 settling drops) across all four FetchBench geometry categories rendered via <code>rep.export_video(...)</code>.</em>
+</p>
+
 ### Why FetchBench++? (Addressing Original FetchBench Limitations)
 
 [FetchBench (CoRL 2024)](https://proceedings.mlr.press/v270/han25a.html) pioneered cluttered robot fetching evaluation, but deploying it as a fair, fast community benchmark revealed four practical bottlenecks that **FetchBench++ (`fetchbench-protocol v2.0`)** resolves:

@@ -10,6 +10,12 @@
 
 告别重复的仿真胶水代码、口径不一的碰撞审计脚本与零散的 RPC 服务——只需**一行 `import`、一行开跑**。
 
+<p align="center">
+  <img src="docs/assets/showcase_4cat_strictcf.gif" alt="FetchBench++ 四类场景 StrictCF 严格零碰撞成功回放" width="88%">
+  <br>
+  <em>当前最高 <code>StrictCF</code> 基线（<code>GraspGen + curobo_v2_fast (1,451 球)</code>，22/52 = 42.3% StrictCF，0/52 开局掉落）覆盖全部四类场景几何的真实 MuJoCo 零碰撞回放（由 <code>rep.export_video(...)</code> 直接导出）。</em>
+</p>
+
 ### 为什么要发展 FetchBench++？（针对原 FetchBench 的核心痛点）
 
 原始 [FetchBench（CoRL 2024）](https://proceedings.mlr.press/v270/han25a.html) 开创了杂乱受限空间抓取取物基准，但在实际科研复现与公平打榜中暴露出四个关键瓶颈，**FetchBench++（`fetchbench-protocol v2.0`）** 逐一给出工程级解法：
