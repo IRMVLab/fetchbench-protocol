@@ -1,0 +1,262 @@
+[
+  {
+    "scene_name": "RigidObjCellShelfDesk_0",
+    "task_id": 0,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjCellShelfDesk_0",
+    "task_id": 1,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjCellShelfDesk_0",
+    "task_id": 2,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjCellShelfDesk_0",
+    "task_id": 3,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjDeskWall_0",
+    "task_id": 0,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjDeskWall_0",
+    "task_id": 1,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjDeskWall_0",
+    "task_id": 2,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjDeskWall_0",
+    "task_id": 3,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjDesk_0",
+    "task_id": 0,
+    "category": "on_table"
+  },
+  {
+    "scene_name": "RigidObjDesk_0",
+    "task_id": 1,
+    "category": "on_table"
+  },
+  {
+    "scene_name": "RigidObjDesk_0",
+    "task_id": 2,
+    "category": "on_table"
+  },
+  {
+    "scene_name": "RigidObjDesk_0",
+    "task_id": 3,
+    "category": "on_table"
+  },
+  {
+    "scene_name": "RigidObjDoubleDoorCabinet_0",
+    "task_id": 0,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjDoubleDoorCabinet_0",
+    "task_id": 1,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjDoubleDoorCabinet_0",
+    "task_id": 2,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjDoubleDoorCabinet_0",
+    "task_id": 3,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjDrawerShelf_0",
+    "task_id": 0,
+    "category": "in_drawer"
+  },
+  {
+    "scene_name": "RigidObjDrawerShelf_0",
+    "task_id": 1,
+    "category": "in_drawer"
+  },
+  {
+    "scene_name": "RigidObjDrawerShelf_0",
+    "task_id": 2,
+    "category": "in_drawer"
+  },
+  {
+    "scene_name": "RigidObjDrawerShelf_0",
+    "task_id": 3,
+    "category": "in_drawer"
+  },
+  {
+    "scene_name": "RigidObjDrawer_0",
+    "task_id": 0,
+    "category": "in_drawer"
+  },
+  {
+    "scene_name": "RigidObjDrawer_0",
+    "task_id": 1,
+    "category": "in_drawer"
+  },
+  {
+    "scene_name": "RigidObjDrawer_0",
+    "task_id": 2,
+    "category": "in_drawer"
+  },
+  {
+    "scene_name": "RigidObjDrawer_0",
+    "task_id": 3,
+    "category": "in_drawer"
+  },
+  {
+    "scene_name": "RigidObjEketShelf_0",
+    "task_id": 0,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjEketShelf_0",
+    "task_id": 1,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjEketShelf_0",
+    "task_id": 2,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjEketShelf_0",
+    "task_id": 3,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjLargeShelfDesk_0",
+    "task_id": 0,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjLargeShelfDesk_0",
+    "task_id": 1,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjLargeShelfDesk_0",
+    "task_id": 2,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjLargeShelfDesk_0",
+    "task_id": 3,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjLargeShelf_0",
+    "task_id": 0,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjLargeShelf_0",
+    "task_id": 1,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjLargeShelf_0",
+    "task_id": 2,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjLargeShelf_0",
+    "task_id": 3,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjLayerShelf_0",
+    "task_id": 0,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjLayerShelf_0",
+    "task_id": 1,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjLayerShelf_0",
+    "task_id": 2,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjLayerShelf_0",
+    "task_id": 3,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjRoundTable_0",
+    "task_id": 0,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjRoundTable_0",
+    "task_id": 1,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjRoundTable_0",
+    "task_id": 2,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjRoundTable_0",
+    "task_id": 3,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjSingleDoorCabinetDesk_0",
+    "task_id": 0,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjSingleDoorCabinetDesk_0",
+    "task_id": 1,
+    "category": "in_basket"
+  },
+  {
+    "scene_name": "RigidObjSingleDoorCabinetDesk_0",
+    "task_id": 2,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjSingleDoorCabinetDesk_0",
+    "task_id": 3,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjTriangleShelfDesk_0",
+    "task_id": 0,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjTriangleShelfDesk_0",
+    "task_id": 1,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjTriangleShelfDesk_0",
+    "task_id": 2,
+    "category": "on_shelf"
+  },
+  {
+    "scene_name": "RigidObjTriangleShelfDesk_0",
+    "task_id": 3,
+    "category": "on_shelf"
+  }
+]

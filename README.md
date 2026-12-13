@@ -1,0 +1,191 @@
+# `fetchbench-protocol` (FetchBench++ v2.0)
+
+**English** | [简体中文](README_CN.md)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
+[![C++17 Core](https://img.shields.io/badge/Core-C%2B%2B17%20%2B%20FCL%200.7-00599C.svg)](CMakeLists.txt)
+
+Open-source evaluation toolkit, zero-leakage RPC protocol, MuJoCo/IsaacGym runtime, and C++17 exact-mesh audit SDK for **FetchBench** ([Han et al., CoRL 2024](https://proceedings.mlr.press/v270/han25a.html), `princeton-vl/FetchBench-CORL2024 @ 2ed02606`).
+
+Replace duplicated simulator glue, divergent FCL auditors, and ad-hoc RPC servers with **one import and one call**.
+
+---
+
+## Architecture & Repository Boundary
+
+`fetchbench-protocol` is strictly an **evaluation protocol, simulation runtime, and C++17 exact-mesh audit SDK** — not a monolithic planner zoo:
+
+- **`src/fetchbench_protocol/` (Core SDK)**:
+  - Protocol types, FBV2 binary + JSON-RPC 2.0 wire transport, strict Partial-PC egress audit (`validate_partial_egress`), Ed25519 receipt signing.
+  - Pluggable `SimBackend` runtime (`MuJoCoSimBackend` as default with 8-worker parallel scene execution & 35 N official-aligned FR3 gripper dynamics, `IsaacGymSimBackend`, `DryRunSimBackend`) + official FetchBench `assets/` mounter (`FetchBenchAssetLoader`).
+  - C++17 `fetchbench_core` (`_core` pybind11 module + `libfetchbench_core.so` C-ABI): exact FR3 FK (`2,829×` speedup), OpenMP FCL 0.7 `ExactMeshAuditor` (`< 1 s` for all 52 tasks), official trapezoidal retimer, and mesh/surface samplers.
+  - Offline headless EGL 1080P H.264 (`avc1`, `yuv420p`, `+faststart`) replay & video renderer (`fb.export_video` / `fb.replay`).
+  - **Only one built-in planner** (`src/fetchbench_protocol/planners/ompl_rrtconnect.py`): the locked open-source Track B default arm planner (`ompl_rrtconnect` — C++ OMPL `RRTConnect` + exact FCL BVH in Mesh mode / 5 mm voxel `cKDTree` in PointCloud mode + built-in C++ FR3 IK).
+- **External Planners / Grasp Generators / E2E Policies (`examples/` or user repos)**:
+  - Every third-party method integrates via a thin **`fb.Planner` adapter** (or `fb.serve()` over TCP/UDS RPC when environments conflict).
+
+---
+
+## How to Extend: One Base Class (`fb.Planner`) for All 3 Tracks
+
+Inherit `fb.Planner` and implement only the 1–2 methods required by your track:
+
+| Track / Method Type | Base Class / Helper | Methods to Implement | One-Line Evaluation |
+|---|---|---|---|
+| **Track A: Motion Planning** (OMPL, VAMP, cuRobo, etc.) | `class MyPlanner(fb.Planner)` | `plan_approach(req)`<br>`plan_retrieval(req)` | `fb.evaluate(MyPlanner(), track="motion_planning", observation="mesh")` |
+| **Track B: Grasp Planning** (GraspGen, CGN, etc.) | `class MyGrasper(fb.Planner)` | `propose_grasps(req)` *(only 1 method!)* | `fb.evaluate(MyGrasper(), track="grasp_planning", observation="partial_pc")` *(auto-uses locked `ompl_rrtconnect`)* |
+| **Track C: Combined Pipeline** | `fb.CombinedPipeline(grasper, planner)` | *None — compose any Track B + Track A* | `fb.evaluate(fb.CombinedPipeline(MyGrasper(), MyPlanner()), track="joint_grasp_motion")` |
+| **Track C: End-to-End Policy** (VLA / Imit / Joint Opt) | `class MyE2E(fb.Planner)` | `plan_approach(req)` *(returns `path` + `grasp`)*<br>`plan_retrieval(req)` | `fb.evaluate(MyE2E(), track="joint_grasp_motion", observation="partial_pc")` |
+| **Function Wrapper** | `fb.CallablePlanner(...)` | Pass plain Python callables | `fb.evaluate(fb.CallablePlanner(propose_grasps=fn), track="grasp_planning")` |
+
+### Cross-Container / Dependency-Isolated Evaluation
+
+Run any adapter inside its own conda/Docker container with one line:
+
+```python
+import fetchbench_protocol as fb
+fb.serve(MyPlanner(), bind="0.0.0.0", port=18901)
+```
+
+Evaluate from the host with one line (strict `FBV2` binary RPC + Partial-PC zero-leakage gate):
+
+```python
+report = fb.evaluate(
+    "127.0.0.1:18901",
+    track="motion_planning",       # "motion_planning" | "grasp_planning" | "joint_grasp_motion"
+    observation="partial_pc",      # "mesh" | "full_pc" | "partial_pc"
+    scenes="public52",             # "public52" | "smoke4" | list[str]
+    backend="mujoco",              # "mujoco" (default) | "isaacgym" | "dryrun"
+    num_workers=8,
+    assets_root="/path/to/fetchbench/assets",
+    robot_description_dir="/path/to/franka_description",
+    record_replay=True,
+    output_dir="./results/my_method",
+)
+print(report.table())
+report.export_video("demo.mp4")    # 1080P H.264 (avc1) +faststart MP4
+```
+
+### Reference Adapters in `examples/`
+
+| Adapter | Track | Description |
+|---|---|---|
+| [`examples/minimal_quickstart.py`](examples/minimal_quickstart.py) | Track A/C | Zero-GPU CPU quickstart (`DryRunSimBackend` / `MuJoCoSimBackend`) |
+| [`examples/ompl_adapter.py`](examples/ompl_adapter.py) | Track A | Generic C++ OMPL adapter (`--planner RRTConnect\|PRM\|BITstar\|...`, FCL Mesh / 5 mm voxel PC) |
+| [`examples/curobo_v2_adapter.py`](examples/curobo_v2_adapter.py) | Track A/C | NVIDIA cuRoboV2 adapter with SHA-256-verified 1,451-sphere conservative FR3 model |
+| [`examples/vamp_adapter.py`](examples/vamp_adapter.py) | Track A | KavrakiLab VAMP SIMD + CAPT adapter (`vamp.panda.rrtc` + `vamp.Attachment`) |
+| [`examples/graspgen_adapter.py`](examples/graspgen_adapter.py) | Track B | Official NVIDIA GraspGen (`graspgen_franka_panda`) adapter |
+| [`examples/e2e_policy_template.py`](examples/e2e_policy_template.py) | Track C | Minimal template for joint grasp-motion optimizers / VLA / end-to-end policies |
+
+---
+
+## FetchBench Assets
+
+This package bundles the locked protocol metadata, FR3 URDF, and SHA-256 digests (`src/fetchbench_protocol/assets/`), while **upstream FetchBench 3D scene CAD files and `collision_cvx/*.obj` meshes** are distributed separately by the original FetchBench authors ([`princeton-vl/FetchBench-CORL2024`](https://github.com/princeton-vl/FetchBench-CORL2024)).
+
+- For full 52-task evaluation, download the upstream FetchBench assets and pass `assets_root=...` and `robot_description_dir=...` to `fb.evaluate(...)`.
+- For zero-download local development and CI smoke testing, omit `assets_root` (or use `fb.create_synthetic_fetchbench_assets(...)`) to run on built-in parametric scenes.
+
+---
+
+## Verified Official 52/52 Reference Results (MuJoCo + C++17 ExactAuditor)
+
+Measured on official FetchBench `public52` (13 scenes × 4 tasks, 780 total tasks, RTX 4090, `num_workers=8`, `0/52` settling drops with max target Δz = `0.31 mm`):
+
+| Track / Method | Obs | Wall (52 tasks) | Med Plan | Official `z&x&e` | Fetch `z&x` | **StrictCF (0-col)** | GT Col `A/R` | Literature Reference |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| **Track C: `GraspGen + cuRoboV2 (1,451 sph)`** | `mesh` | `107.4 s` | `775 ms` | 25/52 (48.1%) | 26/52 (50.0%) | **22/52 (42.3%)** | **0 / 3** | — |
+| | `full_pc` | `99.9 s` | `1017 ms` | 20/52 (38.5%) | **22/52 (42.3%)** | **17/52 (32.7%)** | 4 / 7 | GraspGen Fig. 4 Complete-PC: **`41.2%`** |
+| | `partial_pc` | `128.4 s` | `1279 ms` | 9/52 (17.3%) | 11/52 (21.2%) | 4/52 (7.7%) | 3 / 20 | Strict zero-GT-leakage partial PC |
+| **Track A: `OMPL RRTConnect`** *(FCL / 5mm)* | `mesh` | `198.5 s` | `1029 ms` | 25/52 (48.1%) | **27/52 (51.9%)** | **21/52 (40.4%)** | 1 / 5 | FetchBench Table 3 `GA-Mesh-RRTConnect`: **`52.9%`** |
+| | `full_pc` | `420.3 s` | `3146 ms` | 15/52 (28.8%) | **17/52 (32.7%)** | 10/52 (19.2%) | 11 / 6 | FetchBench Table 3 `GA-Ptd-RRTConnect`: **`30.6%`** |
+| | `partial_pc` | `335.5 s` | `5954 ms` | 19/52 (36.5%) | 20/52 (38.5%) | 9/52 (17.3%) | 4 / 18 | Exposes 10 occluded-wall dirty successes |
+| **Track A: `cuRoboV2 (1,451 custom sph)`** | `mesh` | **`98.7 s`** | `481 ms` | 23/52 (44.2%) | **25/52 (48.1%)** | **20/52 (38.5%)** | **0 / 4** | GraspGen Fig. 4 Oracle `GA-Mesh-CuRobo`: **`49.4%`** |
+| | `full_pc` | `99.7 s` | `419 ms` | 17/52 (32.7%) | 21/52 (40.4%) | 12/52 (23.1%) | 5 / 7 | — |
+| | `partial_pc` | `119.8 s` | `758 ms` | 24/52 (46.2%) | 25/52 (48.1%) | **14/52 (26.9%)** | 1 / 16 | Highest Track A `partial_pc` StrictCF |
+| **Track A: `cuRoboV2 (61 official sph)`** | `mesh` | `100.9 s` | `558 ms` | 21/52 (40.4%) | 23/52 (44.2%) | 16/52 (30.8%) | 4 / 4 | `-7.7 pp` StrictCF vs 1,451-sph (`link6`/`hand` misses) |
+| | `full_pc` | `92.5 s` | `398 ms` | 20/52 (38.5%) | 22/52 (42.3%) | 13/52 (25.0%) | 11 / 10 | 21 exact-mesh collisions caught |
+| | `partial_pc` | `133.4 s` | `710 ms` | 19/52 (36.5%) | 19/52 (36.5%) | 12/52 (23.1%) | 7 / 26 | 33 exact-mesh collisions caught |
+| **Track A: `VAMP (vamp.panda.rrtc)`** | `mesh` | `126.1 s` | `847 ms` | 20/52 (38.5%) | 21/52 (40.4%) | 17/52 (32.7%) | 4 / 2 | Fastest pure planning (`237 ms` med); flags `j6` limit |
+| | `full_pc` | `101.5 s` | `459 ms` | 16/52 (30.8%) | 18/52 (34.6%) | 11/52 (21.2%) | 9 / 6 | Pure planning `134 ms` med |
+| | `partial_pc` | `133.3 s` | `685 ms` | 22/52 (42.3%) | 24/52 (46.2%) | 12/52 (23.1%) | 3 / 18 | Exposes 10 occluded-wall dirty successes |
+
+---
+
+## Build, Package & Install
+
+### System Prerequisites (Ubuntu / Debian)
+```bash
+sudo apt-get install -y build-essential cmake libfcl-dev libeigen3-dev libssl-dev pkg-config ffmpeg
+```
+
+### Editable / Local Install
+```bash
+pip install --no-build-isolation --no-deps -e .
+# With MuJoCo + 1080P video extras:
+pip install --no-build-isolation ".[all]"
+```
+
+### Build Distributable Wheel & Source Tarball (`dist/`)
+```bash
+python3 -m build --no-isolation
+```
+
+This builds both:
+- `dist/fetchbench_protocol-2.0.0-cp3XX-cp3XX-linux_x86_64.whl` (includes compiled `_core*.so`, `libfetchbench_core.so`, and all SHA-256 locked assets)
+- `dist/fetchbench_protocol-2.0.0.tar.gz` (complete sdist including C++17 sources, `CMakeLists.txt`, docs, examples, and tests)
+
+---
+
+## CLI Reference
+
+```bash
+fetchbench-eval info
+fetchbench-eval calibrate [--backend dryrun|mujoco] [--robot-description-dir /path/to/franka_description] [--observation mesh|full_pc|partial_pc]
+fetchbench-eval validate /path/to/submission_dir [--public-key key_id=/path/to/pub.pem]
+fetchbench-eval render /path/to/submission_dir [--task RigidObjBasket_0__t0] -o demo.mp4
+fetchbench-eval replay /path/to/submission_dir [--task RigidObjBasket_0__t0]
+```
+
+Run tests:
+```bash
+pytest -q
+```
+
+---
+
+## Citation
+
+If you use `fetchbench-protocol` (FetchBench++) in your research or benchmark evaluations, please cite **both** this toolkit and the original **FetchBench** benchmark:
+
+```bibtex
+@software{zhou2026fetchbench_protocol,
+  title   = {fetchbench-protocol: FetchBench++ Evaluation, Zero-Leakage Isolation, and C++17 Exact-Mesh Audit Toolkit},
+  author  = {Zhou, Yixuan and Wang, Hesheng},
+  year    = {2026},
+  version = {2.0.0},
+  license = {MIT},
+  url     = {https://github.com/ZhouYixuanRobtic/fetchbench-protocol}
+}
+
+@inproceedings{han2024fetchbench,
+  title     = {FetchBench: A Simulation Benchmark for Robot Fetching},
+  author    = {Han, Beining and Parakh, Meenal and Geng, Derek and Defay, Jack A and Gan, Luyang and Deng, Jia},
+  booktitle = {Proceedings of the 8th Conference on Robot Learning (CoRL)},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {270},
+  pages     = {3053--3071},
+  year      = {2024},
+  publisher = {PMLR},
+  url       = {https://proceedings.mlr.press/v270/han25a.html}
+}
+```
+
+---
+
+## License
+
+This repository is released under the **MIT License** — see [LICENSE](LICENSE) for details (`Copyright (c) 2026 Yixuan Zhou, Hesheng Wang`).
+
+Bundled third-party Franka FR3 URDF metadata retains its upstream license under [`src/fetchbench_protocol/assets/robot/franka-LICENSE.txt`](src/fetchbench_protocol/assets/robot/franka-LICENSE.txt).

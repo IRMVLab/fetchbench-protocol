@@ -1,0 +1,89 @@
+[build-system]
+requires = ["setuptools>=64", "wheel", "pybind11>=2.11"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fetchbench-protocol"
+version = "2.0.0"
+description = "Production-grade FetchBench++ evaluation, zero-leakage isolation, MuJoCo/IsaacGym runtime, and C++17 exact-mesh audit SDK"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Yixuan Zhou" },
+    { name = "Hesheng Wang" },
+]
+requires-python = ">=3.10"
+keywords = ["robotics", "motion-planning", "grasping", "fetchbench", "mujoco", "fcl", "benchmark"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: C++",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "numpy>=1.24,<3",
+    "PyYAML>=5.4,<7",
+    "jsonschema>=4.18,<5",
+    "cryptography>=41,<49",
+]
+
+[project.optional-dependencies]
+mujoco = [
+    "mujoco>=3.1,<5",
+    "trimesh>=4,<6",
+    "h5py>=3.10,<4",
+    "scipy>=1.11,<2",
+]
+viz = [
+    "opencv-python-headless>=4.8,<5",
+]
+ompl = [
+    "ompl>=2.0",
+    "python-fcl>=0.7",
+    "trimesh>=4,<6",
+    "scipy>=1.11,<2",
+]
+all = [
+    "mujoco>=3.1,<5",
+    "trimesh>=4,<6",
+    "h5py>=3.10,<4",
+    "scipy>=1.11,<2",
+    "opencv-python-headless>=4.8,<5",
+]
+dev = [
+    "pytest>=8,<10",
+    "build>=1.0",
+    "mujoco>=3.1,<5",
+    "trimesh>=4,<6",
+    "h5py>=3.10,<4",
+    "scipy>=1.11,<2",
+    "opencv-python-headless>=4.8,<5",
+]
+
+[project.urls]
+Homepage = "https://github.com/ZhouYixuanRobtic/fetchbench-protocol"
+Repository = "https://github.com/ZhouYixuanRobtic/fetchbench-protocol"
+Issues = "https://github.com/ZhouYixuanRobtic/fetchbench-protocol/issues"
+
+[project.scripts]
+fetchbench-eval = "fetchbench_protocol.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+fetchbench_protocol = [
+    "*.so",
+    "assets/*.json",
+    "assets/robot/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

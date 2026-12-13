@@ -1,0 +1,27 @@
+{
+  "mask_version": "2.0",
+  "physics_defects": {
+    "target_displacement": [
+      ["RigidObjTriangleShelfDesk_0", 1]
+    ],
+    "non_target_settling_disturbance": [
+      ["RigidObjTriangleShelfDesk_0", 0],
+      ["RigidObjTriangleShelfDesk_0", 2]
+    ]
+  },
+  "track_a_ga_infeasible": [
+    ["RigidObjLargeShelf_0", 3]
+  ],
+  "legacy_v12_masks": {
+    "official_success": [
+      ["RigidObjLargeShelf_0", 3],
+      ["RigidObjTriangleShelfDesk_0", 1]
+    ],
+    "strict_cf_success": [
+      ["RigidObjLargeShelf_0", 3],
+      ["RigidObjTriangleShelfDesk_0", 1],
+      ["RigidObjTriangleShelfDesk_0", 0],
+      ["RigidObjTriangleShelfDesk_0", 2]
+    ]
+  }
+}

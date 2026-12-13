@@ -1,0 +1,66 @@
+{
+  "policy_version": "2.0",
+  "robot": "franka_r3_cvx",
+  "description": "Authoritative FetchBench FR3 contact exemption policy. Exempts physically adjacent URDF link overlaps, base-to-table mounting contact, and intended gripper/wrist-to-carried-object grasp contact during retrieval.",
+  "approach": {
+    "ignore_self_pairs": [
+      ["panda_link0", "panda_link1"],
+      ["panda_link0", "panda_link2"],
+      ["panda_link1", "panda_link2"],
+      ["panda_link1", "panda_link3"],
+      ["panda_link2", "panda_link3"],
+      ["panda_link2", "panda_link4"],
+      ["panda_link3", "panda_link4"],
+      ["panda_link3", "panda_link5"],
+      ["panda_link4", "panda_link5"],
+      ["panda_link4", "panda_link6"],
+      ["panda_link4", "panda_link7"],
+      ["panda_link5", "panda_link6"],
+      ["panda_link5", "panda_link7"],
+      ["panda_link6", "panda_link7"],
+      ["panda_link6", "panda_hand"],
+      ["panda_link7", "panda_hand"],
+      ["panda_link7", "panda_leftfinger"],
+      ["panda_link7", "panda_rightfinger"],
+      ["panda_hand", "panda_leftfinger"],
+      ["panda_hand", "panda_rightfinger"],
+      ["panda_leftfinger", "panda_rightfinger"]
+    ],
+    "ignore_scene_pairs": [
+      ["panda_link0", "table"]
+    ]
+  },
+  "retrieval": {
+    "ignore_self_pairs": [
+      ["panda_link0", "panda_link1"],
+      ["panda_link0", "panda_link2"],
+      ["panda_link1", "panda_link2"],
+      ["panda_link1", "panda_link3"],
+      ["panda_link2", "panda_link3"],
+      ["panda_link2", "panda_link4"],
+      ["panda_link3", "panda_link4"],
+      ["panda_link3", "panda_link5"],
+      ["panda_link4", "panda_link5"],
+      ["panda_link4", "panda_link6"],
+      ["panda_link4", "panda_link7"],
+      ["panda_link5", "panda_link6"],
+      ["panda_link5", "panda_link7"],
+      ["panda_link6", "panda_link7"],
+      ["panda_link6", "panda_hand"],
+      ["panda_link7", "panda_hand"],
+      ["panda_link7", "panda_leftfinger"],
+      ["panda_link7", "panda_rightfinger"],
+      ["panda_hand", "panda_leftfinger"],
+      ["panda_hand", "panda_rightfinger"],
+      ["panda_leftfinger", "panda_rightfinger"],
+      ["carried_object", "panda_link6"],
+      ["carried_object", "panda_link7"],
+      ["carried_object", "panda_hand"],
+      ["carried_object", "panda_leftfinger"],
+      ["carried_object", "panda_rightfinger"]
+    ],
+    "ignore_scene_pairs": [
+      ["panda_link0", "table"]
+    ]
+  }
+}

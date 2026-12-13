@@ -1,0 +1,93 @@
+{
+  "protocol_version": "2.0",
+  "upstream_repo": "https://github.com/princeton-vl/FetchBench-CORL2024",
+  "upstream_commit": "2ed02606aff62372e842d6238517ebc248500da6",
+  "upstream_file_sha256": {
+    "InfiniGym/isaacgymenvs/tasks/fetch/fetch_base.py": "1fb318749b4f6f9013dd172c3ab726b34203f3dafd9414f98dab0a349771e40f",
+    "InfiniGym/isaacgymenvs/tasks/fetch/fetch_ptd.py": "b0aca62401a257d96b0f8c850c790495638171067cccaeec8de40acd55f0f4d4",
+    "InfiniGym/isaacgymenvs/tasks/fetch/fetch_solution_base.py": "78c24b9309823b2f219c91f88e87cfc269090ca77ed22659993cac189cc493b0",
+    "InfiniGym/isaacgymenvs/tasks/fetch/utils/load_utils.py": "6885a4c9d1c5ecb0534d22e5d287e83e437ce6844c58ab91f1ec2a58cf792121",
+    "InfiniGym/isaacgymenvs/tasks/fetch/utils/point_cloud_utils.py": "1d05660ef3f202a42ced5987b5040241233f0829eabb80711e099670ae24dc9d",
+    "InfiniGym/isaacgymenvs/config/task/FetchBase.yaml": "52ea99342f7d7b51dffa89ed37a00cb3333f62e86306002133d45bb5ffec7b89",
+    "InfiniGym/isaacgymenvs/config/task/FetchPointCloudBase.yaml": "217f90e7034694ef68f94a8051fd1a15323573c8921b0c9f48450a211a613265",
+    "InfiniGym/isaacgymenvs/config/task/FetchMeshCurobo.yaml": "6f0a06dbf20fceadc787cd514271a1d312d15e8fe780f3fcada16666f1acd1cc",
+    "InfiniGym/isaacgymenvs/config/task/FetchPtdCurobo.yaml": "f0a99f111d46501612b2f779e7e698c81904ed2f8bd40598fde72aca241c7fa6",
+    "InfiniGym/assets/urdf/franka_description/robots/franka_r3_cvx.urdf": "23ef0f40b7ceb91eb67eaee1149c34ae86a5f5a88c3ad5d592ee5d6df2791e1b"
+  },
+  "locked_sim_invariants": {
+    "robot_type": "franka_r3_cvx",
+    "sim_dt": 0.0166,
+    "sim_substeps": 6,
+    "init_steps": 20,
+    "eval_steps": 600,
+    "arm_control_type": "joint",
+    "joint_gain": 1000.0,
+    "joint_damp": 50.0,
+    "gripper_control_type": "velocity",
+    "gripper_steps": 90,
+    "finger_effort_limits": [140.0, 140.0],
+    "pre_grasp_offset": 0.04,
+    "grasp_overshoot_ratio": 1.05,
+    "retract_offset": 0.02,
+    "num_cartesian_steps": 5,
+    "num_osc_repeat": 12,
+    "motion_interpolation_dt": 0.01,
+    "num_step_repeat_per_plan_dt": 2,
+    "stabilize_hold_steps": 10,
+    "velocity_scale": 0.1,
+    "acceleration_scale": 0.1,
+    "attach_object_z_offset": 0.0025,
+    "thresholds": {
+      "z_threshold": 0.28,
+      "x_threshold": 0.15,
+      "e_threshold": 0.10
+    },
+    "camera": {
+      "num_cam": 2,
+      "width": 640,
+      "height": 480,
+      "hov": 70,
+      "depth_min": 0.15,
+      "depth_max": 2.5
+    },
+    "free_space_goal_poses_pq7": [
+      [-0.20, -0.25, 0.66, 0.0, 0.7071067811865476, -0.7071067811865476, 0.0],
+      [-0.20,  0.25, 0.66, 0.0, 0.7071067811865476,  0.7071067811865476, 0.0]
+    ]
+  },
+  "goal_match_tolerances": {
+    "pose_pos_m": 0.005,
+    "pose_rot_rad": 0.05,
+    "joint_rad": 0.001,
+    "so3_frobenius": 0.0001
+  },
+  "audit_policy": {
+    "auditor_mesh_source": "fetchbench_collision_cvx",
+    "retrieval_skip_first_frame": true,
+    "retrieval_carried_z_lift_m": 0.0025,
+    "check_self_collision": true,
+    "check_link0": true,
+    "use_per_frame_fingers": true,
+    "joint_limit_tol_rad": 1e-4,
+    "max_frames_per_phase": 20000
+  },
+  "track_b_default_planner": {
+    "id": "ompl_rrtconnect",
+    "ompl_planner": "RRTConnect",
+    "range_rad": 0.45,
+    "check_step_rad": 0.03,
+    "voxel_size_m": 0.005,
+    "per_goal_timeout_s": 3.0,
+    "max_valid_goals": 6,
+    "shortcut_budget_s": 0.35,
+    "max_grasp_candidates": 200,
+    "collision_backend": "fcl_exact_mesh_and_5mm_voxel",
+    "ik_backend": "fr3_dls_ik"
+  },
+  "curobo_fr3_sphere_model": {
+    "sphere_model": "fr3_custom_conservative_1451",
+    "sphere_yml_relpath": "assets/robot/curobo_fr3_custom_spheres.yml",
+    "sphere_yml_sha256": "78c693634479517637099c728ada269770ececc3f01c8abba92704f4a21424a5",
+    "sphere_count": 1451
+  }
+}
