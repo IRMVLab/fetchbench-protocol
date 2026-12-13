@@ -46,7 +46,7 @@ from fetchbench_protocol.types import (
 from fetchbench_protocol.viz import export_video, replay
 from fetchbench_protocol.wire import validate_partial_egress
 
-__version__ = "2.0.0"
+__version__ = "2.0.1"
 
 __all__ = [
     "__version__",

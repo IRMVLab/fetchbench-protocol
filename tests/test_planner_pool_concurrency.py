@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import threading
 import time
 
@@ -221,7 +222,10 @@ def test_planner_pool_multi_tcp_endpoints():
             srv.stop()
 
 
-def test_planner_gpus_env_assignment_and_shared_gpu_flag():
+def test_planner_gpus_env_assignment_and_shared_gpu_flag(monkeypatch):
+    tests_dir = str(Path(__file__).resolve().parent)
+    prev_py = os.environ.get("PYTHONPATH", "")
+    monkeypatch.setenv("PYTHONPATH", f"{tests_dir}{os.pathsep}{prev_py}" if prev_py else tests_dir)
     scenes = {s: [0] for s in PUBLIC_SCENES[:2]}
     spec = "test_planner_pool_concurrency:make_env_probe_planner"
 
