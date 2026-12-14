@@ -182,7 +182,7 @@ If you use `fetchbench-protocol` (FetchBench++) in your research or benchmark ev
 ```bibtex
 @software{zhou2026fetchbench_protocol,
   title   = {fetchbench-protocol: FetchBench++ Evaluation, Zero-Leakage Isolation, and C++17 Exact-Mesh Audit Toolkit},
-  author  = {Zhou, Yixuan and Wang, Hesheng},
+  author  = {Zhou, Yixuan and Huang, Tianyu and Wang, Hesheng},
   year    = {2026},
   version = {2.0.2},
   license = {MIT},
@@ -206,6 +206,6 @@ If you use `fetchbench-protocol` (FetchBench++) in your research or benchmark ev
 
 ## License
 
-This repository is released under the **MIT License** — see [LICENSE](LICENSE) for details (`Copyright (c) 2026 Yixuan Zhou, Hesheng Wang`).
+This repository is released under the **MIT License** — see [LICENSE](LICENSE) for details (`Copyright (c) 2026 Yixuan Zhou, Tianyu Huang, Hesheng Wang`).
 
 Bundled third-party Franka FR3 URDF metadata retains its upstream license under [`src/fetchbench_protocol/assets/robot/franka-LICENSE.txt`](src/fetchbench_protocol/assets/robot/franka-LICENSE.txt).

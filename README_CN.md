@@ -182,7 +182,7 @@ pytest -q
 ```bibtex
 @software{zhou2026fetchbench_protocol,
   title   = {fetchbench-protocol: FetchBench++ Evaluation, Zero-Leakage Isolation, and C++17 Exact-Mesh Audit Toolkit},
-  author  = {Zhou, Yixuan and Wang, Hesheng},
+  author  = {Zhou, Yixuan and Huang, Tianyu and Wang, Hesheng},
   year    = {2026},
   version = {2.0.2},
   license = {MIT},
@@ -206,6 +206,6 @@ pytest -q
 
 ## 开源协议（License）
 
-本仓库采用 **MIT License** 开源，详见 [LICENSE](LICENSE)（`Copyright (c) 2026 Yixuan Zhou, Hesheng Wang`）。
+本仓库采用 **MIT License** 开源，详见 [LICENSE](LICENSE)（`Copyright (c) 2026 Yixuan Zhou, Tianyu Huang, Hesheng Wang`）。
 
 随仓库附带的 Franka FR3 URDF 元数据沿用其上游开源许可协议，详见 [`src/fetchbench_protocol/assets/robot/franka-LICENSE.txt`](src/fetchbench_protocol/assets/robot/franka-LICENSE.txt)。
