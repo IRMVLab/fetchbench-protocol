@@ -153,8 +153,8 @@ python3 -m build --no-isolation
 ```
 
 生成产物包括：
-- `dist/fetchbench_protocol-2.0.1-cp3XX-cp3XX-linux_x86_64.whl`（含编译后的 `_core*.so`、`libfetchbench_core.so` 与所有 SHA-256 锁定资产）
-- `dist/fetchbench_protocol-2.0.1.tar.gz`（完整源码包，含 C++17 源码、`CMakeLists.txt`、文档、适配器示例与测试集）
+- `dist/fetchbench_protocol-2.0.2-cp3XX-cp3XX-linux_x86_64.whl`（含编译后的 `_core*.so`、`libfetchbench_core.so` 与所有 SHA-256 锁定资产）
+- `dist/fetchbench_protocol-2.0.2.tar.gz`（完整源码包，含 C++17 源码、`CMakeLists.txt`、文档、适配器示例与测试集）
 
 ---
 
@@ -184,7 +184,7 @@ pytest -q
   title   = {fetchbench-protocol: FetchBench++ Evaluation, Zero-Leakage Isolation, and C++17 Exact-Mesh Audit Toolkit},
   author  = {Zhou, Yixuan and Wang, Hesheng},
   year    = {2026},
-  version = {2.0.1},
+  version = {2.0.2},
   license = {MIT},
   url     = {https://github.com/ZhouYixuanRobtic/fetchbench-protocol}
 }

@@ -226,7 +226,7 @@ def _build_active_self_pairs() -> tuple[tuple[int, int], ...]:
         for a, b in CONTACT_POLICY["approach"]["ignore_self_pairs"]
     }
     pairs: list[tuple[int, int]] = []
-    for i in range(1, len(names)):
+    for i in range(0, len(names)):
         for j in range(i + 1, len(names)):
             key = (min(names[i], names[j]), max(names[i], names[j]))
             if key not in exempt:
@@ -234,7 +234,19 @@ def _build_active_self_pairs() -> tuple[tuple[int, int], ...]:
     return tuple(pairs)
 
 
+def _build_carried_self_collision_links() -> tuple[int, ...]:
+    names = list(FR3_LINK_OBJ_FILES.keys())
+    exempt_with_carried: set[str] = set()
+    for a, b in CONTACT_POLICY["retrieval"]["ignore_self_pairs"]:
+        if a == "carried_object":
+            exempt_with_carried.add(b)
+        elif b == "carried_object":
+            exempt_with_carried.add(a)
+    return tuple(i for i, n in enumerate(names) if n not in exempt_with_carried)
+
+
 _SELF_COLLISION_PAIRS = _build_active_self_pairs()
+_CARRIED_SELF_COLLISION_LINKS = _build_carried_self_collision_links()
 
 _DEFAULT_IK_SEEDS = (
     np.array([0.0, -0.45, 0.0, -2.05, 0.0, 1.60, 0.785], dtype=np.float64),
@@ -450,10 +462,12 @@ class OMPLRRTConnectPlanner(Planner):
         Q_goals: Optional[np.ndarray],
         deadline_t: float,
         attached_spheres_ee: Optional[np.ndarray] = None,
+        valid_fn: Optional[Any] = None,
     ) -> np.ndarray:
         from fetchbench_protocol.runtime.orchestrator import _pq7_to_T, _solve_fr3_dls_ik
 
         cands: list[np.ndarray] = []
+        fallback_cands: list[np.ndarray] = []
         tp_all = np.asarray(target_poses_pq7, dtype=np.float64).reshape(-1, 7)
 
         if self._ik_helper is not None and len(tp_all) > 0:
@@ -478,18 +492,28 @@ class OMPLRRTConnectPlanner(Planner):
         else:
             seeds = (np.asarray(q_start, dtype=np.float64).reshape(7),) + _DEFAULT_IK_SEEDS
             ik_deadline = min(deadline_t, time.perf_counter() + 4.0)
+            target_valid = max(12, self.max_valid_goals * 2)
             for i in range(min(48, len(tp_all))):
                 if time.perf_counter() >= ik_deadline:
                     break
+                if valid_fn is not None and len(cands) >= target_valid and i >= 12:
+                    break
                 T_goal = _pq7_to_T(tp_all[i], 0.0)
                 for seed in seeds:
+                    if time.perf_counter() >= ik_deadline:
+                        break
                     q_sol = _solve_fr3_dls_ik(T_goal, seed)
-                    if q_sol is not None:
+                    if q_sol is None:
+                        continue
+                    if valid_fn is None or valid_fn(q_sol):
                         cands.append(q_sol.reshape(1, 7))
                         break
+                    fallback_cands.append(q_sol.reshape(1, 7))
 
         if Q_goals is not None and len(Q_goals) > 0:
             cands.append(np.asarray(Q_goals, dtype=np.float64).reshape(-1, 7))
+        if not cands:
+            cands = fallback_cands
         if not cands:
             return np.zeros((0, 7), dtype=np.float64)
         return np.concatenate(cands, axis=0)
@@ -507,6 +531,8 @@ class OMPLRRTConnectPlanner(Planner):
         goal_mesh_in_hand: Any = None,
         goal_xyz_in_hand: Optional[np.ndarray] = None,
         attached_spheres_ee: Optional[np.ndarray] = None,
+        hand_pose_post: Optional[np.ndarray] = None,
+        attach_z_offset_m: float = 0.0,
     ) -> tuple[Optional[np.ndarray], float, float, str]:
         from scipy.spatial import cKDTree
         import trimesh
@@ -529,17 +555,33 @@ class OMPLRRTConnectPlanner(Planner):
                 centers = (np.unique(keys, axis=0).astype(np.float64) + 0.5) * vs
                 tree = cKDTree(centers) if len(centers) > 0 else None
 
-        # Carried object geometry in panda_hand frame (strictly from grasp_context -> zero GT leak)
+        # Carried object geometry in panda_hand frame (strictly from grasp_context -> zero GT leak).
+        # The backend bakes the official +attach_z_offset_m world-Z lift into the q_post hand frame;
+        # undo that q_post hand-frame shift when hand_pose_post is provided and apply world-Z lift
+        # strictly ONCE per query state so collision geometry matches ExactMeshAuditor at all wrist
+        # orientations (fixes both double +2.5 mm Z-lift and wrist-rotation drift).
+        z_lift = float(attach_z_offset_m)
+        baked_shift_hand = np.zeros(3, dtype=np.float64)
+        world_z_lift = 0.0
+        if hand_pose_post is not None and abs(z_lift) > 0.0:
+            R_post = np.asarray(hand_pose_post, dtype=np.float64).reshape(4, 4)[:3, :3]
+            baked_shift_hand = R_post.T @ np.array([0.0, 0.0, z_lift], dtype=np.float64)
+            world_z_lift = z_lift
+
         goal_fcl_obj = None
+        goal_self_fcl_obj = None
         goal_checker = None
         goal_tf_ee = np.eye(4, dtype=np.float64)
         if goal_mesh_in_hand is not None and len(goal_mesh_in_hand.vertices) > 0:
             gm = goal_mesh_in_hand
             verts = np.asarray(gm.vertices, dtype=np.float64).reshape(-1, 3)
             faces = np.asarray(gm.faces, dtype=np.int32).reshape(-1, 3)
-            goal_tf_ee = np.asarray(gm.world_from_mesh, dtype=np.float64).reshape(4, 4)
-            if use_fcl_mesh and len(faces) > 0:
-                goal_fcl_obj = self._fcl.CollisionObject(_mesh_to_fcl_bvh(self._fcl, verts, faces))
+            goal_tf_ee = np.asarray(gm.world_from_mesh, dtype=np.float64).reshape(4, 4).copy()
+            goal_tf_ee[:3, 3] -= baked_shift_hand
+            if len(faces) > 0:
+                goal_self_fcl_obj = self._fcl.CollisionObject(_mesh_to_fcl_bvh(self._fcl, verts, faces))
+                if use_fcl_mesh:
+                    goal_fcl_obj = goal_self_fcl_obj
             if len(verts) >= 4:
                 gch = trimesh.Trimesh(vertices=verts, faces=faces if len(faces) > 0 else None, process=False).convex_hull
                 gv = np.asarray(gch.vertices, dtype=np.float64)
@@ -548,8 +590,12 @@ class OMPLRRTConnectPlanner(Planner):
                 gfn = np.asarray(gch.face_normals, dtype=np.float64)
                 gfd = np.einsum("ij,ij->i", gfn, np.asarray(gch.triangles_center, dtype=np.float64))
                 goal_checker = (gc, gr, gfn, gfd)
+                if goal_self_fcl_obj is None and len(gch.faces) > 0:
+                    goal_self_fcl_obj = self._fcl.CollisionObject(
+                        _mesh_to_fcl_bvh(self._fcl, np.asarray(gch.vertices, dtype=np.float64), np.asarray(gch.faces, dtype=np.int32))
+                    )
         elif goal_xyz_in_hand is not None and len(goal_xyz_in_hand) >= 4:
-            pts_h = np.asarray(goal_xyz_in_hand, dtype=np.float64).reshape(-1, 3)
+            pts_h = np.asarray(goal_xyz_in_hand, dtype=np.float64).reshape(-1, 3) - baked_shift_hand[None, :]
             gch = trimesh.Trimesh(vertices=pts_h, process=False).convex_hull
             gv = np.asarray(gch.vertices, dtype=np.float64)
             gc = gv.mean(axis=0)
@@ -558,25 +604,12 @@ class OMPLRRTConnectPlanner(Planner):
             gfd = np.einsum("ij,ij->i", gfn, np.asarray(gch.triangles_center, dtype=np.float64))
             goal_checker = (gc, gr, gfn, gfd)
             goal_tf_ee = np.eye(4, dtype=np.float64)
+            if len(gch.faces) > 0:
+                goal_self_fcl_obj = self._fcl.CollisionObject(
+                    _mesh_to_fcl_bvh(self._fcl, np.asarray(gch.vertices, dtype=np.float64), np.asarray(gch.faces, dtype=np.int32))
+                )
 
         bld_ms = (time.perf_counter() - t0) * 1e3
-
-        tp0 = time.perf_counter()
-        deadline_t = tp0 + max(0.05, float(deadline_s) - bld_ms / 1000.0)
-        t_ik0 = time.perf_counter()
-        Q_cands = self._solve_ik_candidates(
-            q_start=q_start,
-            target_poses_pq7=target_poses_pq7,
-            obs=obs,
-            include_goal_pts=include_goal,
-            finger_m=finger_m,
-            Q_goals=Q_goals,
-            deadline_t=deadline_t,
-            attached_spheres_ee=attached_spheres_ee,
-        )
-        ik_ms = (time.perf_counter() - t_ik0) * 1e3
-        if len(Q_cands) == 0:
-            return None, round(bld_ms, 3), round(ik_ms, 3), "ompl_no_ik"
 
         fcl = self._fcl
         fcl_req = self._fcl_req
@@ -594,6 +627,17 @@ class OMPLRRTConnectPlanner(Planner):
                 if fcl.collide(self._all_link_fcl_by_idx[ia], self._all_link_fcl_by_idx[ib], fcl_req, fcl.CollisionResult()) > 0:
                     return False
 
+            T_g: Optional[np.ndarray] = None
+            if goal_self_fcl_obj is not None or goal_checker is not None:
+                T_g = (T_all[hand_bidx] @ goal_tf_ee).copy()
+                if world_z_lift != 0.0:
+                    T_g[2, 3] += world_z_lift
+                if goal_self_fcl_obj is not None:
+                    goal_self_fcl_obj.setTransform(fcl.Transform(T_g[:3, :3], T_g[:3, 3]))
+                    for bi in _CARRIED_SELF_COLLISION_LINKS:
+                        if fcl.collide(goal_self_fcl_obj, self._all_link_fcl_by_idx[bi], fcl_req, fcl.CollisionResult()) > 0:
+                            return False
+
             if mgr is not None:
                 for _bi, co in self._link_fcl_objs:
                     cdata = fcl.CollisionData(request=fcl_req)
@@ -601,9 +645,6 @@ class OMPLRRTConnectPlanner(Planner):
                     if cdata.result.is_collision:
                         return False
                 if goal_fcl_obj is not None:
-                    T_g = (T_all[hand_bidx] @ goal_tf_ee).copy()
-                    T_g[2, 3] += 0.0025
-                    goal_fcl_obj.setTransform(fcl.Transform(T_g[:3, :3], T_g[:3, 3]))
                     cdata = fcl.CollisionData(request=fcl_req)
                     mgr.collide(goal_fcl_obj, cdata, fcl.defaultCollisionCallback)
                     if cdata.result.is_collision:
@@ -623,10 +664,8 @@ class OMPLRRTConnectPlanner(Planner):
                 sd = np.max(p_loc @ fn.T - fd[None, :], axis=1)
                 if float(np.min(sd)) <= half_vox:
                     return False
-            if goal_checker is not None:
+            if goal_checker is not None and T_g is not None:
                 gc, gr, gfn, gfd = goal_checker
-                T_g = (T_all[hand_bidx] @ goal_tf_ee).copy()
-                T_g[2, 3] += 0.0025
                 gw = T_g[:3, :3] @ gc + T_g[:3, 3]
                 idxs = tree.query_ball_point(gw, gr + half_vox + 0.0005)
                 if idxs:
@@ -636,9 +675,27 @@ class OMPLRRTConnectPlanner(Planner):
                         return False
             return True
 
+        tp0 = time.perf_counter()
+        deadline_t = tp0 + max(0.05, float(deadline_s) - bld_ms / 1000.0)
         q0 = np.asarray(q_start, dtype=np.float64).reshape(7)
         if not _is_valid(q0):
-            return None, round(bld_ms, 3), round(ik_ms, 3), "ompl_start_invalid"
+            return None, round(bld_ms, 3), 0.0, "ompl_start_invalid"
+
+        t_ik0 = time.perf_counter()
+        Q_cands = self._solve_ik_candidates(
+            q_start=q_start,
+            target_poses_pq7=target_poses_pq7,
+            obs=obs,
+            include_goal_pts=include_goal,
+            finger_m=finger_m,
+            Q_goals=Q_goals,
+            deadline_t=deadline_t,
+            attached_spheres_ee=attached_spheres_ee,
+            valid_fn=_is_valid,
+        )
+        ik_ms = (time.perf_counter() - t_ik0) * 1e3
+        if len(Q_cands) == 0:
+            return None, round(bld_ms, 3), round(ik_ms, 3), "ompl_no_ik"
 
         order_g = np.argsort(np.linalg.norm(Q_cands - q0[None, :], axis=1))
         valid_g: list[np.ndarray] = []
@@ -693,7 +750,7 @@ class OMPLRRTConnectPlanner(Planner):
                                 break
                             j_idx -= 1
                         i_idx += 1
-                    path_np = _densify_polyline(np.asarray(pts_s, dtype=np.float64), max_step_rad=0.025)
+                    path_np = _densify_polyline(np.asarray(pts_s, dtype=np.float64), max_step_rad=min(0.015, self.check_step_rad))
                     break
 
         return path_np, round(bld_ms, 3), round(ik_ms, 3), ("solved" if path_np is not None else "ompl_timeout")
@@ -747,6 +804,8 @@ class OMPLRRTConnectPlanner(Planner):
             goal_mesh_in_hand=req.grasp_context.goal_mesh_in_hand,
             goal_xyz_in_hand=req.grasp_context.observed_goal_in_hand_xyz,
             attached_spheres_ee=att_sph,
+            hand_pose_post=req.grasp_context.hand_pose_4x4,
+            attach_z_offset_m=float(req.grasp_context.attach_z_offset_m),
         )
         if path_np is None:
             return RetrievalResult(found=False, reason=reason, build_ms=bld_ms, ik_ms=ik_ms)

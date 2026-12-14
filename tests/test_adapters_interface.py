@@ -51,7 +51,7 @@ def test_ompl_adapter_interface_and_self_collision_parity(tmp_path: Path) -> Non
     names = list(FR3_LINK_OBJ_FILES.keys())
     exempt = {(min(a, b), max(a, b)) for a, b in CONTACT_POLICY["approach"]["ignore_self_pairs"]}
     for i, j in mod._SELF_COLLISION_PAIRS:
-        assert i >= 1 and j > i
+        assert i >= 0 and j > i
         assert (min(names[i], names[j]), max(names[i], names[j])) not in exempt
     assert (4, 7) not in mod._SELF_COLLISION_PAIRS  # panda_link4 <-> panda_link7 is exempt in CONTACT_POLICY
 

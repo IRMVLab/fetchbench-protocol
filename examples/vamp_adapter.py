@@ -43,8 +43,17 @@ from fetchbench_protocol.types import (
 PANDA_LO = np.array([-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973], dtype=np.float64)
 PANDA_HI = np.array([2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 3.7525, 2.8973], dtype=np.float64)
 
+# Diverse multi-seed CPU IK seeds (matching OMPLRRTConnectPlanner; all strictly inside Panda limits)
+_DEFAULT_IK_SEEDS = (
+    np.array([0.0, -0.45, 0.0, -2.05, 0.0, 1.60, 0.785], dtype=np.float64),
+    np.array([0.8, -0.35, -0.4, -1.90, 0.2, 1.75, 0.40], dtype=np.float64),
+    np.array([-0.8, -0.35, 0.4, -1.90, -0.2, 1.75, 1.15], dtype=np.float64),
+    np.array([2.2, -0.40, 0.0, -1.90, 0.0, 1.60, 0.785], dtype=np.float64),
+    np.array([-2.2, -0.40, 0.0, -1.90, 0.0, 1.60, 0.785], dtype=np.float64),
+)
 
-def _densify_polyline(path: np.ndarray, max_step_rad: float = 0.025) -> np.ndarray:
+
+def _densify_polyline(path: np.ndarray, max_step_rad: float = 0.015) -> np.ndarray:
     p = np.asarray(path, dtype=np.float64).reshape(-1, 7)
     if len(p) <= 1:
         return p
@@ -78,6 +87,7 @@ class VAMPPlannerAdapter(fb.Planner):
         self._use_curobo_ik = bool(use_curobo_ik)
         self._vamp: Any = None
         self._call_idx = 0
+        self._obs_surface_cache: dict[Any, np.ndarray] = {}
 
     def identity(self) -> dict[str, Any]:
         return {
@@ -104,9 +114,73 @@ class VAMPPlannerAdapter(fb.Planner):
             except Exception:
                 self._ik_helper = None
 
+    def _sample_obs_mesh_points(self, obs: Observation, *, include_goal_pts: bool) -> np.ndarray:
+        """Sample dense surface points strictly from `obs` meshes/cuboids (zero GT leak)."""
+        try:
+            import trimesh
+        except ImportError:
+            return _concat_pts(obs.scene_xyz, obs.goal_xyz if include_goal_pts else None)
+
+        parts: list[np.ndarray] = []
+
+        def _sample_mesh(m: Any, min_pts: int, max_pts: int, density: float) -> Optional[np.ndarray]:
+            v = np.asarray(m.vertices, dtype=np.float32).reshape(-1, 3)
+            f = np.asarray(m.faces, dtype=np.int32).reshape(-1, 3)
+            if len(v) == 0 or len(f) == 0:
+                return None
+            sig = (
+                len(v),
+                len(f),
+                round(float(v[0, 0]), 4),
+                round(float(v[0, 1]), 4),
+                round(float(v[0, 2]), 4),
+                round(float(v[-1, 0]), 4),
+                round(float(v[-1, 2]), 4),
+                min_pts,
+                max_pts,
+            )
+            loc = self._obs_surface_cache.get(sig)
+            if loc is None:
+                tm = trimesh.Trimesh(vertices=v, faces=f, process=False)
+                area = float(tm.area) if np.isfinite(tm.area) else 0.1
+                n_pts = min(max_pts, max(min_pts, int(area * density)))
+                pts_s, _ = trimesh.sample.sample_surface(tm, n_pts, seed=42)
+                loc = np.asarray(pts_s, dtype=np.float32)
+                if len(self._obs_surface_cache) > 512:
+                    self._obs_surface_cache.clear()
+                self._obs_surface_cache[sig] = loc
+            T = np.asarray(m.world_from_mesh, dtype=np.float32).reshape(4, 4)
+            return (loc @ T[:3, :3].T) + T[:3, 3][None, :]
+
+        for m in obs.scene_meshes or []:
+            pw = _sample_mesh(m, 1200, 10000, 25000.0)
+            if pw is not None:
+                parts.append(pw)
+        for c in obs.cuboids or []:
+            ext = tuple(round(float(x), 4) for x in c.extents)
+            ckey = ("cuboid", ext)
+            loc = self._obs_surface_cache.get(ckey)
+            if loc is None:
+                tm = trimesh.creation.box(extents=list(c.extents))
+                pts_s, _ = trimesh.sample.sample_surface(tm, 3500, seed=42)
+                loc = np.asarray(pts_s, dtype=np.float32)
+                self._obs_surface_cache[ckey] = loc
+            T = np.asarray(c.world_from_cuboid, dtype=np.float32).reshape(4, 4)
+            parts.append((loc @ T[:3, :3].T) + T[:3, 3][None, :])
+        if include_goal_pts and obs.goal_mesh is not None:
+            pw = _sample_mesh(obs.goal_mesh, 1500, 3000, 30000.0)
+            if pw is not None:
+                parts.append(pw)
+        if not parts:
+            return _concat_pts(obs.scene_xyz, obs.goal_xyz if include_goal_pts else None)
+        return np.ascontiguousarray(np.concatenate(parts, axis=0), dtype=np.float32)
+
     def _obs_to_vamp_pts(self, obs: Observation, *, include_goal: bool) -> np.ndarray:
-        if obs.kind == ObservationKind.MESH and self._ik_helper is not None:
-            return self._ik_helper._sample_obs_mesh_points(obs, include_goal_pts=include_goal)
+        if obs.kind == ObservationKind.MESH:
+            if self._ik_helper is not None:
+                return self._ik_helper._sample_obs_mesh_points(obs, include_goal_pts=include_goal)
+            if obs.scene_meshes or obs.cuboids or (include_goal and obs.goal_mesh is not None):
+                return self._sample_obs_mesh_points(obs, include_goal_pts=include_goal)
         return _concat_pts(obs.scene_xyz, obs.goal_xyz if include_goal else None)
 
     def _fit_attached_spheres(self, req: RetrievalRequest) -> Optional[np.ndarray]:
@@ -116,9 +190,21 @@ class VAMPPlannerAdapter(fb.Planner):
         if gctx.goal_mesh_in_hand is not None and len(gctx.goal_mesh_in_hand.vertices) > 0:
             gm = gctx.goal_mesh_in_hand
             v = np.asarray(gm.vertices, dtype=np.float64).reshape(-1, 3)
+            f = np.asarray(gm.faces, dtype=np.int32).reshape(-1, 3)
             T = np.asarray(gm.world_from_mesh, dtype=np.float64).reshape(4, 4)
             vh = (T[:3, :3] @ v.T).T + T[:3, 3][None, :]
-            return _fit_voronoi_surface_spheres(vh, max_spheres=128)
+            sample_pts = vh
+            if len(f) > 0:
+                try:
+                    import trimesh
+
+                    tm = trimesh.Trimesh(vertices=vh, faces=f, process=False)
+                    pts_s, _ = trimesh.sample.sample_surface(tm, 2000, seed=42)
+                    if len(pts_s) > 0:
+                        sample_pts = np.asarray(pts_s, dtype=np.float64)
+                except Exception:
+                    pass
+            return _fit_voronoi_surface_spheres(sample_pts, max_spheres=128)
         if gctx.observed_goal_in_hand_xyz is not None and len(gctx.observed_goal_in_hand_xyz) > 0:
             return _fit_voronoi_surface_spheres(gctx.observed_goal_in_hand_xyz, max_spheres=128)
         return None
@@ -134,8 +220,10 @@ class VAMPPlannerAdapter(fb.Planner):
         Q_goals: Optional[np.ndarray],
         deadline_t: float,
         attached_spheres_ee: Optional[np.ndarray] = None,
+        vamp_env: Optional[Any] = None,
     ) -> np.ndarray:
         cands: list[np.ndarray] = []
+        fallback_cands: list[np.ndarray] = []
         tp_all = np.asarray(target_poses_pq7, dtype=np.float64).reshape(-1, 7)
         if self._ik_helper is not None and len(tp_all) > 0:
             js0, _ = self._ik_helper._prepare_world_state(
@@ -157,14 +245,32 @@ class VAMPPlannerAdapter(fb.Planner):
             if len(q_ik) > 0:
                 cands.append(q_ik)
         else:
-            for i in range(min(32, len(tp_all))):
-                if time.perf_counter() >= deadline_t:
+            seeds = (np.asarray(q_start, dtype=np.float64).reshape(7),) + _DEFAULT_IK_SEEDS
+            ik_deadline = min(deadline_t, time.perf_counter() + 4.0)
+            vamp = self._vamp
+            for i in range(min(48, len(tp_all))):
+                if time.perf_counter() >= ik_deadline:
                     break
-                q_sol = _solve_fr3_dls_ik(_pq7_to_T(tp_all[i], 0.0), q_start)
-                if q_sol is not None:
-                    cands.append(q_sol.reshape(1, 7))
+                if vamp_env is not None and len(cands) >= 24 and i >= 12:
+                    break
+                T_goal = _pq7_to_T(tp_all[i], 0.0)
+                for seed in seeds:
+                    if time.perf_counter() >= ik_deadline:
+                        break
+                    q_sol = _solve_fr3_dls_ik(T_goal, seed)
+                    if q_sol is None:
+                        continue
+                    in_panda = bool(np.all(q_sol >= PANDA_LO) and np.all(q_sol <= PANDA_HI))
+                    if in_panda and (
+                        vamp_env is None or vamp is None or vamp.panda.validate([float(v) for v in q_sol], vamp_env)
+                    ):
+                        cands.append(q_sol.reshape(1, 7))
+                        break
+                    fallback_cands.append(q_sol.reshape(1, 7))
         if Q_goals is not None and len(Q_goals) > 0:
             cands.append(np.asarray(Q_goals, dtype=np.float64).reshape(-1, 7))
+        if not cands:
+            cands = fallback_cands
         if not cands:
             return np.zeros((0, 7), dtype=np.float64)
         return np.concatenate(cands, axis=0)
@@ -231,6 +337,7 @@ class VAMPPlannerAdapter(fb.Planner):
             Q_goals=Q_goals,
             deadline_t=deadline_t,
             attached_spheres_ee=attached_spheres_ee,
+            vamp_env=env,
         )
         ik_ms = (time.perf_counter() - t_ik0) * 1e3
         if len(Q_cands) == 0:
@@ -257,7 +364,7 @@ class VAMPPlannerAdapter(fb.Planner):
             simp = vamp.panda.simplify(res.path, env, vamp.SimplifySettings(), rng)
             arr = np.asarray(simp.path.numpy(), dtype=np.float64)
             if arr.ndim == 2 and len(arr) >= 2:
-                path_np = _densify_polyline(arr, max_step_rad=0.025)
+                path_np = _densify_polyline(arr, max_step_rad=0.015)
         return path_np, round(bld_ms, 3), round(ik_ms, 3), ("solved" if path_np is not None else "vamp_timeout")
 
     def plan_approach(self, req: ApproachRequest) -> ApproachResult:

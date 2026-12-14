@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fetchbench-protocol"
-version = "2.0.1"
+version = "2.0.2"
 description = "Production-grade FetchBench++ evaluation, zero-leakage isolation, MuJoCo/IsaacGym runtime, and C++17 exact-mesh audit SDK"
 readme = "README.md"
 license = { text = "MIT" }
