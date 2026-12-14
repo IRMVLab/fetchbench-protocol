@@ -31,6 +31,7 @@ from fetchbench_protocol.audit import (
 )
 from fetchbench_protocol.constants import (
     AUDIT_POLICY,
+    DEFAULT_AUDITOR_MESH_SOURCE,
     FREE_SPACE_GOAL_POSES,
     FR3_LINK_OBJ_FILES,
     FR3_Q_MAX,
@@ -277,7 +278,8 @@ def _build_auditor(
     robot_description_dir: Optional[str | Path],
     evaluator_root: Optional[str | Path],
     *,
-    allow_synthetic_fallback: bool,
+    mesh_source: str = DEFAULT_AUDITOR_MESH_SOURCE,
+    allow_synthetic_fallback: bool = True,
 ) -> tuple[ExactAuditor, bool]:
     candidates: list[Path] = []
     if robot_description_dir is not None:
@@ -296,16 +298,20 @@ def _build_auditor(
 
     for cand in candidates:
         try:
-            mesh_map = resolve_robot_collision_meshes(cand)
-            return ExactAuditor(mesh_map, verify_hashes=True), True
+            mesh_map = resolve_robot_collision_meshes(cand, mesh_source=mesh_source)
+            return ExactAuditor(mesh_map, mesh_source=mesh_source, verify_hashes=True), True
         except FileNotFoundError:
             continue
 
+    if mesh_source == "fetchbench_collision_coacd":
+        mesh_map = resolve_robot_collision_meshes(None, mesh_source=mesh_source)
+        return ExactAuditor(mesh_map, mesh_source=mesh_source, verify_hashes=True), True
+
     if allow_synthetic_fallback:
-        return ExactAuditor(_get_synthetic_fr3_meshes(), verify_hashes=False), False
+        return ExactAuditor(_get_synthetic_fr3_meshes(), mesh_source=mesh_source, verify_hashes=False), False
 
     raise FileNotFoundError(
-        "Official FetchBench FR3 collision_cvx/*.obj meshes not found. "
+        f"Official FetchBench FR3 meshes for mesh_source={mesh_source!r} not found. "
         "Pass robot_description_dir=... or set FETCHBENCH_ROBOT_DESCRIPTION_DIR."
     )
 
@@ -1062,6 +1068,7 @@ def _run_one_scene_on_backend(
             "pure_retrieval_ok": bool(ret_found),
             "app_gt_mesh_col": app_col,
             "ret_gt_mesh_col": ret_col,
+            "auditor_mesh_source": auditor.mesh_source,
             "app_audit": app_audit_report.to_full_dict() if app_audit_report is not None else None,
             "ret_audit": ret_audit_report.to_full_dict() if ret_audit_report is not None else None,
             "eval_flags": {"z": bool(ev_fin.z), "x": bool(ev_fin.x), "e": bool(ev_fin.e), "approach_e": bool(app_e_ok)},
@@ -1169,6 +1176,7 @@ def _run_sim_backend(
         replay_manifest.update(r_man)
 
     sim_inv_ref["audit_robot_meshes_verified"] = bool(audit_verified)
+    sim_inv_ref["auditor_mesh_source"] = str(auditor.mesh_source)
     sim_inv_ref["retime_profile"] = retime_profile.value
     sim_inv_ref["num_workers"] = int(effective_workers)
     sim_inv_ref["planner_workers"] = int(grasp_pool.size if grasp_pool is not None else planner_pool.size)
@@ -1249,6 +1257,7 @@ def _run_isaacgym_backend(
     inv_path = work_dir / "sim_invariants.json"
     sim_invariants: dict[str, Any] = json.loads(inv_path.read_text(encoding="utf-8")) if inv_path.is_file() else {}
     sim_invariants["audit_robot_meshes_verified"] = True
+    sim_invariants["auditor_mesh_source"] = str(auditor.mesh_source)
     sim_invariants["num_workers"] = int(effective_workers)
 
     tasks_out: list[dict[str, Any]] = []
@@ -1339,6 +1348,7 @@ def _run_isaacgym_backend(
                 "pure_retrieval_ok": ret_found,
                 "app_gt_mesh_col": app_col,
                 "ret_gt_mesh_col": ret_col,
+                "auditor_mesh_source": auditor.mesh_source,
                 "app_audit": app_audit_report.to_full_dict() if app_audit_report is not None else None,
                 "ret_audit": ret_audit_report.to_full_dict() if ret_audit_report is not None else None,
                 "eval_flags": ef,
@@ -1386,6 +1396,7 @@ def evaluate(
     render_mode: str = "none",  # "none" | "replay" | "live"
     assets_root: Optional[str | Path] = None,
     robot_description_dir: Optional[str | Path] = None,
+    auditor_mesh_source: str = DEFAULT_AUDITOR_MESH_SOURCE,
     evaluator_root: Optional[str | Path] = None,
     ig_python: Optional[str | Path] = None,
     output_dir: Optional[str | Path] = None,
@@ -1445,7 +1456,11 @@ def evaluate(
             from fetchbench_protocol.planners.ompl_rrtconnect import OMPLRRTConnectPlanner
 
             _rob_dir = robot_description_dir
-            resolved_motion_planner = lambda: OMPLRRTConnectPlanner(robot_description_dir=_rob_dir)
+            _mesh_src = auditor_mesh_source
+            resolved_motion_planner = lambda: OMPLRRTConnectPlanner(
+                robot_description_dir=_rob_dir,
+                mesh_source=_mesh_src,
+            )
 
     b_str = backend.strip().lower() if isinstance(backend, str) else ""
     use_isaacgym = b_str == "isaacgym"
@@ -1468,6 +1483,7 @@ def evaluate(
     auditor, audit_verified = _build_auditor(
         robot_description_dir,
         eval_root_p,
+        mesh_source=auditor_mesh_source,
         allow_synthetic_fallback=(not use_isaacgym),
     )
 
@@ -1601,6 +1617,7 @@ def evaluate(
             "retime_profile": retime_e.value,
             "backend": sim_inv.get("backend", str(backend)),
             "audit_robot_meshes_verified": bool(audit_verified),
+            "auditor_mesh_source": auditor.mesh_source,
             "protocol_version": PROTOCOL_VERSION,
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
             "hardware": collect_hardware_info(),
@@ -1820,4 +1837,215 @@ def calibrate_backend(
         "n_total": len(checks),
         "audit_robot_meshes_verified": audit_verified_flag,
         "checks": checks,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Offline Deterministic Trajectory Re-Audit (`fb.reaudit_submission`)
+# ---------------------------------------------------------------------------
+
+def reaudit_submission(
+    submission_dir: str | Path,
+    assets_root: str | Path,
+    *,
+    trajectories_path: Optional[str | Path] = None,
+    robot_description_dir: Optional[str | Path] = None,
+    auditor_mesh_source: str = DEFAULT_AUDITOR_MESH_SOURCE,
+    num_workers: int = 8,
+    output_dir: Optional[str | Path] = None,
+) -> dict[str, Any]:
+    """Deterministically re-audit saved trajectories with C++ ExactMeshAuditor (e.g. CoACD vs CVX).
+
+    Replays each scene's initial settle, approach execution, grasp/retract sequence, and retrieval
+    execution on `MuJoCoSimBackend` (skipping the 600-step final hold since original physics
+    `eval_flags` are preserved) and recomputes exact-mesh collision reports, `StrictCF`, and
+    chronological 7-bucket failure attribution. Works on both `fetchbench-protocol` bundles and
+    `fetchbench-leaderboard` submission directories.
+    """
+    import yaml
+    from fetchbench_protocol.runtime.mujoco_backend import MuJoCoSimBackend
+
+    folder = Path(submission_dir).resolve()
+    raw_tasks = json.loads((folder / "per_task.json").read_text(encoding="utf-8"))
+    meta_path = folder / "meta.yaml"
+    meta = yaml.safe_load(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    npz_path = Path(trajectories_path).resolve() if trajectories_path is not None else (folder / "trajectories.npz")
+    if not npz_path.is_file():
+        raise FileNotFoundError(f"Trajectory archive not found: {npz_path}")
+
+    auditor, verified = _build_auditor(
+        robot_description_dir,
+        None,
+        mesh_source=auditor_mesh_source,
+        allow_synthetic_fallback=False,
+    )
+    with np.load(npz_path, allow_pickle=False) as archive:
+        traj_map = {k: np.ascontiguousarray(archive[k], dtype="<f4") for k in archive.files}
+
+    scenes_order: list[str] = list(dict.fromkeys(str(t["scene_name"]) for t in raw_tasks))
+    tasks_by_scene: dict[str, list[dict[str, Any]]] = {s: [] for s in scenes_order}
+    for t in raw_tasks:
+        tasks_by_scene[str(t["scene_name"])].append(t)
+
+    def _audit_scene(scene_name: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        sim = MuJoCoSimBackend(
+            assets_root=assets_root,
+            robot_description_dir=robot_description_dir,
+            record_replay=False,
+        )
+        scene_tasks = tasks_by_scene[scene_name]
+        num_t = max(4, max(int(t["task_id"]) for t in scene_tasks) + 1)
+        out_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        try:
+            sim.load_scene(scene_name, num_t, ObservationKind.MESH)
+            for orig in scene_tasks:
+                tid = int(orig["task_id"])
+                init_state = sim.reset_task(tid)
+                app_key = f"{scene_name}__t{tid}__approach"
+                ret_key = f"{scene_name}__t{tid}__retrieval"
+                app_rep = None
+                ret_rep = None
+                if app_key in traj_map:
+                    cmds_app = traj_map[app_key]
+                    fingers_app = sim.execute_arm(cmds_app, gripper_state=0)
+                    app_rep = auditor.audit_phase("approach", cmds_app, init_state.gt_static_scene, fingers=fingers_app)
+                    if ret_key in traj_map:
+                        grasp_out = sim.execute_grasp_sequence()
+                        cmds_ret = traj_map[ret_key]
+                        fingers_ret = sim.execute_arm(cmds_ret, gripper_state=-1)
+                        ret_rep = auditor.audit_phase(
+                            "retrieval",
+                            cmds_ret,
+                            grasp_out.gt_static_scene_retrieval,
+                            fingers=fingers_ret,
+                            carried_mesh_path=grasp_out.carried_mesh_path,
+                            carried_box_extents=grasp_out.carried_box_extents,
+                            hand_from_object=grasp_out.hand_from_object_true,
+                        )
+
+                upd = dict(orig)
+                app_col = bool(app_rep is not None and app_rep.col_steps > 0)
+                ret_col = bool(ret_rep is not None and ret_rep.col_steps > 0)
+                ef = orig["eval_flags"]
+                app_found = bool(orig["pure_approach_ok"])
+                ret_found = bool(orig["pure_retrieval_ok"])
+                official_zxe = bool(ef["z"] and ef["x"] and ef["e"])
+                strict_cf = bool(
+                    official_zxe
+                    and bool(ef["approach_e"])
+                    and app_found
+                    and ret_found
+                    and (not app_col)
+                    and (not ret_col)
+                )
+                upd["app_gt_mesh_col"] = app_col
+                upd["ret_gt_mesh_col"] = ret_col
+                upd["strict_cf_success"] = strict_cf
+
+                is_leaderboard_fmt = "exact_mesh_audit" in orig
+                if is_leaderboard_fmt:
+                    def _five(rep: Any) -> dict[str, Any]:
+                        if rep is None:
+                            return {"audited_pts": 0, "col_steps": 0, "col_step": -1, "col_body": "", "max_pen_mm": 0.0}
+                        ap = int(rep.audited_pts)
+                        cs = int(rep.col_steps)
+                        if cs == 0:
+                            return {"audited_pts": ap, "col_steps": 0, "col_step": -1, "col_body": "", "max_pen_mm": 0.0}
+                        first = max(0, min(int(rep.col_step), max(0, ap - 1)))
+                        cs = max(1, min(cs, max(1, ap - first)))
+                        return {
+                            "audited_pts": ap,
+                            "col_steps": cs,
+                            "col_step": first,
+                            "col_body": str(rep.col_body or "unknown"),
+                            "max_pen_mm": round(max(0.0, float(rep.max_pen_mm)), 3),
+                        }
+
+                    upd["exact_mesh_audit"] = {
+                        "auditor_mesh_source": auditor.mesh_source,
+                        "approach": _five(app_rep),
+                        "retrieval": _five(ret_rep),
+                    }
+                    # Leaderboard canonical bucket rule
+                    if strict_cf:
+                        bucket = "success"
+                    elif not app_found:
+                        bucket = "start_invalid" if orig.get("failure_bucket") == "start_invalid" else "approach_plan_fail"
+                    elif app_col or not bool(ef["approach_e"]):
+                        bucket = "approach_collision"
+                    elif ret_found and (ret_col or not bool(ef["e"])):
+                        bucket = "retrieval_collision"
+                    elif not ret_found and bool(orig.get("grasp_contact_ok")) and bool(orig.get("retract_contact_ok")):
+                        bucket = "retrieval_plan_fail"
+                    else:
+                        bucket = "physical_grasp_slip"
+                    upd["failure_bucket"] = bucket
+                else:
+                    upd["auditor_mesh_source"] = auditor.mesh_source
+                    upd["app_audit"] = app_rep.to_full_dict() if app_rep is not None else None
+                    upd["ret_audit"] = ret_rep.to_full_dict() if ret_rep is not None else None
+                    start_valid = orig.get("failure_bucket") != "start_invalid"
+                    upd["failure_bucket"] = classify_failure_bucket(
+                        evaluator_start_valid=start_valid,
+                        approach_found=app_found,
+                        approach_collision=app_col,
+                        approach_e_ok=bool(ef["approach_e"]),
+                        grasp_contact_ok=bool(orig.get("grasp_contact_ok", False)),
+                        retract_contact_ok=bool(orig.get("retract_contact_ok", False)),
+                        retrieval_found=ret_found,
+                        retrieval_collision=ret_col,
+                        final_e_ok=bool(ef["e"]),
+                        strict_cf_success=strict_cf,
+                    )
+                out_pairs.append((orig, upd))
+        finally:
+            sim.close()
+        return out_pairs
+
+    eff_workers = max(1, min(int(num_workers), len(scenes_order)))
+    if eff_workers == 1:
+        nested = [_audit_scene(s) for s in scenes_order]
+    else:
+        with ThreadPoolExecutor(max_workers=eff_workers) as pool:
+            nested = list(pool.map(_audit_scene, scenes_order))
+
+    updated_tasks: list[dict[str, Any]] = []
+    deltas: list[dict[str, Any]] = []
+    for sub in nested:
+        for orig, upd in sub:
+            updated_tasks.append(upd)
+            if (
+                bool(orig["strict_cf_success"]) != bool(upd["strict_cf_success"])
+                or bool(orig["app_gt_mesh_col"]) != bool(upd["app_gt_mesh_col"])
+                or bool(orig["ret_gt_mesh_col"]) != bool(upd["ret_gt_mesh_col"])
+            ):
+                deltas.append({
+                    "task": f"{orig['scene_name']}__t{orig['task_id']}",
+                    "strict_cf": [bool(orig["strict_cf_success"]), bool(upd["strict_cf_success"])],
+                    "app_col": [bool(orig["app_gt_mesh_col"]), bool(upd["app_gt_mesh_col"])],
+                    "ret_col": [bool(orig["ret_gt_mesh_col"]), bool(upd["ret_gt_mesh_col"])],
+                    "bucket": [orig["failure_bucket"], upd["failure_bucket"]],
+                })
+
+    if output_dir is not None:
+        out_p = Path(output_dir).resolve()
+        out_p.mkdir(parents=True, exist_ok=True)
+        (out_p / "per_task.json").write_text(json.dumps(updated_tasks, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        if "fetch_zx" in updated_tasks[0]:
+            track_e = Track(meta.get("track", "motion_planning"))
+            summary = summarize_tasks(updated_tasks, track=track_e)
+            (out_p / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+    return {
+        "auditor_mesh_source": auditor.mesh_source,
+        "audit_robot_meshes_verified": bool(verified),
+        "n_tasks": len(updated_tasks),
+        "before_strict_cf": sum(bool(t["strict_cf_success"]) for t in raw_tasks),
+        "after_strict_cf": sum(bool(t["strict_cf_success"]) for t in updated_tasks),
+        "before_app_col": sum(bool(t["app_gt_mesh_col"]) for t in raw_tasks),
+        "after_app_col": sum(bool(t["app_gt_mesh_col"]) for t in updated_tasks),
+        "before_ret_col": sum(bool(t["ret_gt_mesh_col"]) for t in raw_tasks),
+        "after_ret_col": sum(bool(t["ret_gt_mesh_col"]) for t in updated_tasks),
+        "deltas": deltas,
+        "tasks": updated_tasks,
     }

@@ -128,6 +128,30 @@ ExactMeshAuditor::BvhPtr ExactMeshAuditor::get_or_load_bvh(const std::string& pa
     }
 }
 
+namespace {
+
+std::mutex g_digest_bvh_mu;
+std::unordered_map<std::string, ExactMeshAuditor::BvhPtr> g_digest_bvh_cache;
+
+ExactMeshAuditor::BvhPtr get_or_build_bvh_by_digest(const std::string& path, const std::string& digest) {
+    {
+        std::lock_guard<std::mutex> lock(g_digest_bvh_mu);
+        auto it = g_digest_bvh_cache.find(digest);
+        if (it != g_digest_bvh_cache.end()) {
+            return it->second;
+        }
+    }
+    TriMeshData mesh = load_triangle_mesh(path);
+    auto bvh = ExactMeshAuditor::build_bvh(mesh);
+    {
+        std::lock_guard<std::mutex> lock(g_digest_bvh_mu);
+        auto [it, _] = g_digest_bvh_cache.emplace(digest, std::move(bvh));
+        return it->second;
+    }
+}
+
+}  // namespace
+
 ExactMeshAuditor::ExactMeshAuditor(
     const std::unordered_map<std::string, std::string>& robot_link_meshes,
     const std::unordered_map<std::string, std::string>& expected_sha256,
@@ -146,12 +170,12 @@ ExactMeshAuditor::ExactMeshAuditor(
                 throw std::invalid_argument("missing pinned SHA-256 entry for robot link: " + link_name);
             }
             if (digest != hit->second) {
-                throw std::runtime_error(link_name + ": mesh SHA-256 differs from pinned FetchBench collision_cvx (" +
+                throw std::runtime_error(link_name + ": mesh SHA-256 differs from pinned FetchBench robot collision mesh (" +
                                          digest + " != " + hit->second + ")");
             }
         }
         robot_digests_[i] = digest;
-        robot_bvhs_[i] = get_or_load_bvh(path);
+        robot_bvhs_[i] = get_or_build_bvh_by_digest(path, digest);
     }
 }
 

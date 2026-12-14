@@ -35,7 +35,14 @@ CUROBO_FR3_SPHERE_MODEL: dict[str, Any] = UPSTREAM_LOCK["curobo_fr3_sphere_model
 
 CONTACT_POLICY: dict[str, Any] = _load_asset_json("contact_policy.json")
 SCORE_MASKS: dict[str, Any] = _load_asset_json("score_masks.json")
+COLLISION_COACD_SHA256: dict[str, str] = _load_asset_json("robot/collision_coacd_sha256.json")
 COLLISION_CVX_SHA256: dict[str, str] = _load_asset_json("robot/collision_cvx_sha256.json")
+COLLISION_COACD_DIR: Path = ROBOT_DIR / "collision_coacd"
+DEFAULT_AUDITOR_MESH_SOURCE: str = str(AUDIT_POLICY.get("auditor_mesh_source", "fetchbench_collision_coacd"))
+AUDITOR_MESH_SHA256_BY_SOURCE: dict[str, dict[str, str]] = {
+    "fetchbench_collision_coacd": COLLISION_COACD_SHA256,
+    "fetchbench_collision_cvx": COLLISION_CVX_SHA256,
+}
 PUBLIC_TASKS_RAW: list[dict[str, Any]] = _load_asset_json("public_tasks.json")
 
 PUBLIC_TASKS: dict[tuple[str, int], str] = {
@@ -55,6 +62,7 @@ BUCKETS: tuple[str, ...] = (
 )
 
 URDF_PATH: Path = ROBOT_DIR / "franka_r3_cvx.urdf"
+COACD_URDF_PATH: Path = ROBOT_DIR / "franka_r3_coacd.urdf"
 CUROBO_FR3_CUSTOM_SPHERES_YML: Path = ROBOT_DIR / "curobo_fr3_custom_spheres.yml"
 URDF_EXPECTED_SHA256: str = (
     str(_core.URDF_EXPECTED_SHA256)
@@ -98,7 +106,7 @@ FREE_SPACE_GOAL_POSES: np.ndarray = np.asarray(
     LOCKED_SIM_INVARIANTS["free_space_goal_poses_pq7"], dtype=np.float64
 )
 
-# Official FR3 collision mesh filenames inside franka_description/meshes/collision_cvx/
+# Official FR3 legacy collision_cvx filenames inside franka_description/meshes/collision_cvx/
 FR3_LINK_OBJ_FILES: dict[str, str] = {
     "panda_link0": "link0.obj",
     "panda_link1": "link1.obj",
@@ -111,6 +119,21 @@ FR3_LINK_OBJ_FILES: dict[str, str] = {
     "panda_hand": "hand.obj",
     "panda_leftfinger": "finger_4part.obj",
     "panda_rightfinger": "finger_4part.obj",
+}
+
+# Official FR3 CoACD concave convex-decomposition filenames inside assets/robot/collision_coacd/
+FR3_COACD_LINK_OBJ_FILES: dict[str, str] = {
+    "panda_link0": "link0.obj",
+    "panda_link1": "link1.obj",
+    "panda_link2": "link2.obj",
+    "panda_link3": "link3.obj",
+    "panda_link4": "link4.obj",
+    "panda_link5": "link5.obj",
+    "panda_link6": "link6.obj",
+    "panda_link7": "link7.obj",
+    "panda_hand": "hand.obj",
+    "panda_leftfinger": "finger.obj",
+    "panda_rightfinger": "finger.obj",
 }
 
 

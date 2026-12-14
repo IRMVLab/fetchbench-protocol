@@ -506,8 +506,15 @@ class MuJoCoSimBackend(SimBackend):
 
         self._robot_meshes: Optional[dict[str, str]] = None
         if robot_description_dir is not None:
+            for src in ("fetchbench_collision_coacd", "fetchbench_collision_cvx"):
+                try:
+                    self._robot_meshes = resolve_robot_collision_meshes(Path(robot_description_dir), mesh_source=src)
+                    break
+                except FileNotFoundError:
+                    continue
+        if self._robot_meshes is None:
             try:
-                self._robot_meshes = resolve_robot_collision_meshes(Path(robot_description_dir))
+                self._robot_meshes = resolve_robot_collision_meshes(None, mesh_source="fetchbench_collision_coacd")
             except FileNotFoundError:
                 self._robot_meshes = None
 

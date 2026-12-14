@@ -18,7 +18,7 @@ from fetchbench_protocol.constants import (
     resolve_core_shared_lib,
 )
 from fetchbench_protocol.runtime.mujoco_backend import MuJoCoSimBackend
-from fetchbench_protocol.runtime.orchestrator import calibrate_backend
+from fetchbench_protocol.runtime.orchestrator import calibrate_backend, reaudit_submission
 from fetchbench_protocol.submission import validate_submission
 from fetchbench_protocol.viz import export_video, replay
 
@@ -85,6 +85,21 @@ def _cmd_replay(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_reaudit(args: argparse.Namespace) -> int:
+    res = reaudit_submission(
+        args.submission_dir,
+        args.assets_root,
+        trajectories_path=args.trajectories,
+        robot_description_dir=args.robot_description_dir,
+        auditor_mesh_source=args.mesh_source,
+        num_workers=args.num_workers,
+        output_dir=args.output_dir,
+    )
+    out = {k: v for k, v in res.items() if k != "tasks"}
+    print(json.dumps(out, indent=2))
+    return 0
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="fetchbench-eval", description="FetchBench++ v2.0 protocol CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -123,6 +138,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_rep.add_argument("--once", action="store_true")
     p_rep.add_argument("--robot-description-dir", type=Path, default=None)
     p_rep.set_defaults(func=_cmd_replay)
+
+    p_rea = sub.add_parser("reaudit", help="Re-audit saved trajectories offline with C++ ExactMeshAuditor (CoACD/CVX)")
+    p_rea.add_argument("submission_dir", type=Path)
+    p_rea.add_argument("--assets-root", type=Path, required=True)
+    p_rea.add_argument("--trajectories", type=Path, default=None)
+    p_rea.add_argument("--robot-description-dir", type=Path, default=None)
+    p_rea.add_argument(
+        "--mesh-source",
+        default=AUDIT_POLICY["auditor_mesh_source"],
+        choices=["fetchbench_collision_coacd", "fetchbench_collision_cvx"],
+    )
+    p_rea.add_argument("--num-workers", type=int, default=8)
+    p_rea.add_argument("-o", "--output-dir", type=Path, default=None)
+    p_rea.set_defaults(func=_cmd_reaudit)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

@@ -114,10 +114,8 @@ def test_retime_official_vs_legacy_and_validation() -> None:
 
 
 def test_exact_mesh_auditor_policies_and_dedup(tmp_path: Path) -> None:
-    if HAS_REAL_FR3_MESHES:
-        auditor = fb.ExactAuditor(SCRATCH_FR3_DIR, verify_hashes=True)
-    else:
-        auditor = fb.ExactAuditor(_get_synthetic_fr3_meshes(), verify_hashes=False)
+    auditor = fb.ExactAuditor(verify_hashes=True)
+    assert auditor.mesh_source == "fetchbench_collision_coacd"
 
     table_tf = np.eye(4, dtype=np.float64)
     table_tf[:3, 3] = [0.0, 0.0, -0.05]
@@ -179,18 +177,88 @@ def test_exact_mesh_auditor_policies_and_dedup(tmp_path: Path) -> None:
     assert rep_unlifted.col_body == "carried_goal"
 
 
+def test_bundled_coacd_sha256_tamper_concave_clearance_and_self_collision(tmp_path: Path) -> None:
+    # 1. Bundled collision_coacd/*.obj tamper rejection (1-byte modification MUST raise RuntimeError)
+    coacd_copy = tmp_path / "collision_coacd"
+    shutil.copytree(fb.constants.COLLISION_COACD_DIR, coacd_copy)
+    with open(coacd_copy / "link5.obj", "ab") as f:
+        f.write(b"\n# tampered\n")
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        fb.ExactAuditor(tmp_path, mesh_source="fetchbench_collision_coacd", verify_hashes=True)
+
+    # 2. Bundled CoACD auditor verifies clean home pose & catches folded elbow self-collision
+    auditor = fb.ExactAuditor(verify_hashes=True)
+    assert auditor.audit_phase("approach", DryRunSimBackend.DEFAULT_HOME[None, :], []).self_col_steps == 0
+    q_self = np.array([[0.0, 1.5, 0.0, -3.0, 0.0, 3.6, 0.0]], dtype=np.float64)
+    rep_self = auditor.audit_phase("approach", q_self, [])
+    assert rep_self.self_col_steps == 1
+    assert rep_self.col_steps == 1
+
+    # 3. Concave recess clearance check on panda_link5:
+    # A small probe placed inside link5's true concave pocket (outside all 24 CoACD pieces yet
+    # strictly inside link5's single convex hull) MUST report 0 collisions under CoACD, whereas a
+    # probe on link5's true forearm body MUST trigger collision!
+    q0 = DryRunSimBackend.DEFAULT_HOME
+    T_l5 = np.asarray(_core.fk_batch(q0[None, :]), dtype=np.float64)[0, 5]
+    # In link5 local frame, forearm shaft runs near (0, +0.05, -0.18) while (0, -0.05, -0.22) is in the concave cutout
+    # Verify dynamically against loaded link5 vertices so the test is exact and self-contained.
+    import trimesh
+
+    from fetchbench_protocol.planners.ompl_rrtconnect import _load_obj_convex_pieces
+
+    _, _, pieces = _load_obj_convex_pieces(trimesh, fb.constants.COLLISION_COACD_DIR / "link5.obj")
+    assert len(pieces) == 24
+    # Find a point inside link5's outer convex hull that is >= 15 mm outside every concave piece
+    m_l5 = trimesh.load(str(fb.constants.COLLISION_COACD_DIR / "link5.obj"), force="mesh")
+    ch_l5 = m_l5.convex_hull
+    rng = np.random.default_rng(0)
+    bmin, bmax = ch_l5.bounds
+    cand = rng.uniform(bmin, bmax, size=(4000, 3))
+    ch_n = np.asarray(ch_l5.face_normals, dtype=np.float64)
+    ch_d = np.einsum("ij,ij->i", ch_n, np.asarray(ch_l5.triangles_center, dtype=np.float64))
+    in_hull = np.max(cand @ ch_n.T - ch_d[None, :], axis=1) < -0.012
+    cand = cand[in_hull]
+    out_dist = np.full(len(cand), np.inf)
+    for _pc, _pr, fn, fd in pieces:
+        out_dist = np.minimum(out_dist, np.max(cand @ fn.T - fd[None, :], axis=1))
+    best_idx = int(np.argmax(out_dist))
+    assert float(out_dist[best_idx]) > 0.015  # >15 mm deep concave pocket on link5
+    pocket_world = (T_l5[:3, :3] @ cand[best_idx]) + T_l5[:3, 3]
+    probe_tf = np.eye(4, dtype=np.float64)
+    probe_tf[:3, 3] = pocket_world
+    rep_pocket = auditor.audit_phase(
+        "approach",
+        q0[None, :],
+        [{"name": "concave_pocket_probe", "box_extents": [0.008, 0.008, 0.008], "world_from_mesh": probe_tf}],
+    )
+    assert rep_pocket.col_steps == 0
+
+    # Moving the same probe onto a surface vertex of link5 MUST trigger panda_link5 collision
+    surf_pt = np.asarray(m_l5.vertices[0], dtype=np.float64)
+    solid_world = (T_l5[:3, :3] @ surf_pt) + T_l5[:3, 3]
+    solid_tf = np.eye(4, dtype=np.float64)
+    solid_tf[:3, 3] = solid_world
+    rep_solid = auditor.audit_phase(
+        "approach",
+        q0[None, :],
+        [{"name": "solid_link5_probe", "box_extents": [0.008, 0.008, 0.008], "world_from_mesh": solid_tf}],
+    )
+    assert rep_solid.col_steps == 1
+    assert rep_solid.col_body == "panda_link5"
+
+
 @pytest.mark.skipif(not HAS_REAL_FR3_MESHES, reason="Official FR3 collision_cvx/*.obj not cached locally")
 def test_real_fr3_sha256_tamper_rejection_and_self_collision(tmp_path: Path) -> None:
-    # Copy real meshes and tamper 1 byte of link5.obj -> MUST raise RuntimeError
+    # Copy real legacy collision_cvx meshes and tamper 1 byte of link5.obj -> MUST raise RuntimeError
     cvx_copy = tmp_path / "collision_cvx"
     shutil.copytree(SCRATCH_FR3_DIR / "collision_cvx", cvx_copy)
     with open(cvx_copy / "link5.obj", "ab") as f:
         f.write(b"\n# tampered\n")
     with pytest.raises(RuntimeError, match="SHA-256"):
-        fb.ExactAuditor(tmp_path, verify_hashes=True)
+        fb.ExactAuditor(tmp_path, mesh_source="fetchbench_collision_cvx", verify_hashes=True)
 
-    # Self-collision detection on real official FR3 collision_cvx meshes
-    auditor = fb.ExactAuditor(SCRATCH_FR3_DIR, verify_hashes=True)
+    # Self-collision detection on legacy official FR3 collision_cvx meshes
+    auditor = fb.ExactAuditor(SCRATCH_FR3_DIR, mesh_source="fetchbench_collision_cvx", verify_hashes=True)
     # Fold elbow + wrist sharply back into link1/link2 torso
     q_self = np.array([[0.0, 1.5, 0.0, -3.0, 0.0, 3.6, 0.0]], dtype=np.float64)
     rep_self = auditor.audit_phase("approach", q_self, [])

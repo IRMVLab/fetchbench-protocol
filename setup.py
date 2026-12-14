@@ -42,13 +42,23 @@ class CMakeBuild(build_ext):
         subprocess.run(["cmake", *build_args], cwd=build_temp, check=True)
 
         # Ensure libfetchbench_core.so sits next to _core inside extdir (wheels + builds);
-        # also copy back into src/ only for inplace/editable installs (for ig_py38 ctypes).
-        if self.inplace:
+        # also copy back into src/ for inplace/PEP-660 editable installs (for ig_py38 ctypes & $ORIGIN RPATH).
+        if self.inplace or getattr(self, "editable_mode", False):
             pkg_dir = Path(ext.source_dir) / "src" / "fetchbench_protocol"
             for so in extdir.glob("libfetchbench_core*.so*"):
                 dest = pkg_dir / so.name
                 if dest.resolve() != so.resolve():
                     shutil.copy2(so, dest)
+
+    def get_outputs(self) -> list[str]:
+        outs = list(super().get_outputs())
+        if outs:
+            extdir = Path(outs[0]).resolve().parent
+            for so in sorted(extdir.glob("libfetchbench_core*.so*")):
+                p = str(so)
+                if p not in outs:
+                    outs.append(p)
+        return outs
 
 
 setup(

@@ -27,6 +27,7 @@ import numpy as np
 from fetchbench_protocol.audit import resolve_robot_collision_meshes
 from fetchbench_protocol.constants import (
     CONTACT_POLICY,
+    DEFAULT_AUDITOR_MESH_SOURCE,
     FR3_LINK_OBJ_FILES,
     FR3_Q_MAX,
     FR3_Q_MIN,
@@ -267,6 +268,62 @@ def _mesh_to_fcl_bvh(fcl_mod: Any, verts: np.ndarray, faces: np.ndarray) -> Any:
     return bvh
 
 
+def _load_obj_convex_pieces(
+    trimesh_mod: Any,
+    obj_path: str | Path,
+) -> tuple[np.ndarray, float, list[tuple[np.ndarray, float, np.ndarray, np.ndarray]]]:
+    """Parse multi-part OBJ (`o piece_XX`) into per-piece convex half-space checkers (preserving concavity!)."""
+    raw = Path(obj_path).read_text(encoding="utf-8", errors="ignore").splitlines()
+    verts: list[list[float]] = []
+    groups: list[list[list[int]]] = []
+    cur_faces: list[list[int]] = []
+    for ln in raw:
+        if ln.startswith("v "):
+            toks = ln.split()
+            verts.append([float(toks[1]), float(toks[2]), float(toks[3])])
+        elif ln.startswith(("o ", "g ")):
+            if cur_faces:
+                groups.append(cur_faces)
+                cur_faces = []
+        elif ln.startswith("f "):
+            idxs = [int(t.split("/")[0]) - 1 for t in ln.split()[1:]]
+            for k in range(1, len(idxs) - 1):
+                cur_faces.append([idxs[0], idxs[k], idxs[k + 1]])
+    if cur_faces:
+        groups.append(cur_faces)
+    V = np.asarray(verts, dtype=np.float64)
+    c_link = V.mean(axis=0)
+    r_link = float(np.linalg.norm(V - c_link[None, :], axis=1).max())
+
+    pieces: list[tuple[np.ndarray, float, np.ndarray, np.ndarray]] = []
+    for gf in groups:
+        pm = trimesh_mod.Trimesh(vertices=V, faces=np.asarray(gf, dtype=np.int32), process=True)
+        if len(pm.vertices) < 4 or len(pm.faces) < 4:
+            continue
+        ch = pm.convex_hull
+        pv = np.asarray(ch.vertices, dtype=np.float64)
+        pc = pv.mean(axis=0)
+        pr = float(np.linalg.norm(pv - pc[None, :], axis=1).max())
+        # Deduplicate near-coplanar face normals for fast vectorized half-space checks
+        raw_n = np.asarray(ch.face_normals, dtype=np.float64)
+        uniq_n: list[np.ndarray] = []
+        uniq_d: list[float] = []
+        seen: set[tuple[float, float, float]] = set()
+        for n in raw_n:
+            nrm = float(np.linalg.norm(n))
+            if nrm < 1e-9:
+                continue
+            nu = n / nrm
+            key = (round(float(nu[0]), 3), round(float(nu[1]), 3), round(float(nu[2]), 3))
+            if key not in seen:
+                seen.add(key)
+                uniq_n.append(nu)
+                uniq_d.append(float(np.max(pv @ nu)))
+        if uniq_n:
+            pieces.append((pc, pr, np.asarray(uniq_n, dtype=np.float64), np.asarray(uniq_d, dtype=np.float64)))
+    return c_link, r_link, pieces
+
+
 def _densify_polyline(path: np.ndarray, max_step_rad: float = 0.025) -> np.ndarray:
     p = np.asarray(path, dtype=np.float64).reshape(-1, 7)
     if len(p) <= 1:
@@ -287,6 +344,7 @@ class OMPLRRTConnectPlanner(Planner):
         self,
         *,
         robot_description_dir: Optional[Path | str] = None,
+        mesh_source: str = DEFAULT_AUDITOR_MESH_SOURCE,
         planner_name: str = str(TRACK_B_DEFAULT_PLANNER["ompl_planner"]),
         range_rad: float = float(TRACK_B_DEFAULT_PLANNER["range_rad"]),
         check_step_rad: float = float(TRACK_B_DEFAULT_PLANNER["check_step_rad"]),
@@ -297,6 +355,7 @@ class OMPLRRTConnectPlanner(Planner):
         ik_helper: Optional[Any] = None,
     ) -> None:
         self.robot_description_dir = Path(robot_description_dir).resolve() if robot_description_dir is not None else None
+        self.mesh_source = str(mesh_source)
         self.ompl_planner_name = str(planner_name)
         self.range_rad = float(range_rad)
         self.check_step_rad = float(check_step_rad)
@@ -310,7 +369,7 @@ class OMPLRRTConnectPlanner(Planner):
         self._fcl: Any = None
         self._link_fcl_objs: list[tuple[int, Any]] = []
         self._all_link_fcl_by_idx: dict[int, Any] = {}
-        self._body_checkers: list[tuple[int, np.ndarray, float, np.ndarray, np.ndarray]] = []
+        self._body_checkers: list[tuple[int, np.ndarray, float, list[tuple[np.ndarray, float, np.ndarray, np.ndarray]]]] = []
         self._fcl_req: Any = None
         self._ompl_space: Any = None
         self._ompl_si: Any = None
@@ -334,6 +393,7 @@ class OMPLRRTConnectPlanner(Planner):
             "max_valid_goals": self.max_valid_goals,
             "shortcut_budget_s": self.shortcut_budget_s,
             "collision_backend": "fcl_exact_mesh_and_5mm_voxel",
+            "robot_mesh_source": self.mesh_source,
             "ik_backend": "custom_ik_helper" if self._ik_helper is not None else "fr3_dls_ik",
         }
 
@@ -356,9 +416,15 @@ class OMPLRRTConnectPlanner(Planner):
         self._fcl = fcl
         self._fcl_req = fcl.CollisionRequest()
 
+        link_paths: Optional[dict[str, str]] = None
         if self.robot_description_dir is not None:
-            link_paths = resolve_robot_collision_meshes(self.robot_description_dir)
-        else:
+            try:
+                link_paths = resolve_robot_collision_meshes(self.robot_description_dir, mesh_source=self.mesh_source)
+            except FileNotFoundError:
+                link_paths = None
+        if link_paths is None and self.mesh_source == "fetchbench_collision_coacd":
+            link_paths = resolve_robot_collision_meshes(None, mesh_source=self.mesh_source)
+        if link_paths is None:
             from fetchbench_protocol.runtime.orchestrator import _get_synthetic_fr3_meshes
 
             link_paths = _get_synthetic_fr3_meshes()
@@ -375,13 +441,8 @@ class OMPLRRTConnectPlanner(Planner):
             self._all_link_fcl_by_idx[bidx] = co
             if bidx != 0:  # link0 sits on the table pedestal
                 self._link_fcl_objs.append((bidx, co))
-                ch = m.convex_hull
-                v = np.asarray(ch.vertices, dtype=np.float64)
-                c = v.mean(axis=0)
-                r = float(np.linalg.norm(v - c[None, :], axis=1).max())
-                fn = np.asarray(ch.face_normals, dtype=np.float64)
-                fd = np.einsum("ij,ij->i", fn, np.asarray(ch.triangles_center, dtype=np.float64))
-                self._body_checkers.append((bidx, c, r, fn, fd))
+                c_loc, r_loc, pieces = _load_obj_convex_pieces(trimesh, link_paths[lname])
+                self._body_checkers.append((bidx, c_loc, r_loc, pieces))
 
         # Persistent single OMPL instance (avoids nanobind GC refcount corruption across calls)
         ou.setLogLevel(ou.LOG_ERROR)
@@ -653,7 +714,7 @@ class OMPLRRTConnectPlanner(Planner):
 
             if tree is None:
                 return True
-            for bidx, c_loc, rad, fn, fd in self._body_checkers:
+            for bidx, c_loc, rad, pieces in self._body_checkers:
                 R_b = T_all[bidx, :3, :3]
                 t_b = T_all[bidx, :3, 3]
                 cw = R_b @ c_loc + t_b
@@ -661,9 +722,14 @@ class OMPLRRTConnectPlanner(Planner):
                 if not idxs:
                     continue
                 p_loc = (centers[idxs] - t_b[None, :]) @ R_b
-                sd = np.max(p_loc @ fn.T - fd[None, :], axis=1)
-                if float(np.min(sd)) <= half_vox:
-                    return False
+                for pc, pr, fn, fd in pieces:
+                    d2 = np.sum((p_loc - pc[None, :]) ** 2, axis=1)
+                    sub = p_loc[d2 <= (pr + half_vox + 0.0005) ** 2]
+                    if len(sub) == 0:
+                        continue
+                    sd = np.max(sub @ fn.T - fd[None, :], axis=1)
+                    if float(np.min(sd)) <= half_vox:
+                        return False
             if goal_checker is not None and T_g is not None:
                 gc, gr, gfn, gfd = goal_checker
                 gw = T_g[:3, :3] @ gc + T_g[:3, 3]

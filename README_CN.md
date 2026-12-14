@@ -23,7 +23,7 @@
 | 原版 FetchBench 的痛点 | FetchBench++（`v2.0`）的改进 |
 |---|---|
 | **环境老旧且评测极慢**：绑定已停更的 Python 3.8 Isaac Gym，串行跑完 52 题需 15–40 分钟，脚本与 cuRobo v0.6 强耦合 | **全量 52 题仅需约 `99 秒`（~1.6 分钟）**：现代 Python 3.10+ 8 路并行 MuJoCo（单卡 RTX 4090：`curobo_v2_fast`/`GraspGen` `92.5–107.4 s`，`VAMP` `101.5–126.1 s`，`OMPL Mesh` `198.5 s`），一行 `fb.evaluate(...)` 支持 `mujoco` / `isaacgym` 双后端 |
-| **穿模“假成功”漏检**：仅按 `z, x, e` 判分，机械臂直接穿透书架隔板或桌体只要未碰倒干扰物仍算成功 | **全量 52 题 `< 1 秒` C++17 FCL 0.7 精确网格审计**：逐帧比对 SHA-256 锁定 FR3 `collision_cvx/*.obj`、静态场景 CAD、自碰撞与手持物（FK 加速 `2,829×`），给出严格零碰撞指标 **`StrictCF`** |
+| **穿模“假成功”漏检与单凸包凹槽误报**：仅按 `z, x, e` 判分导致穿墙漏检，而上游粗单凸包 `collision_cvx/*.obj` 拉平了 FR3 真实凹槽（`link5` 凸出高达 `44.3 mm`、`hand` `19.3 mm`、`link6` `16.8 mm`） | **全量 52 题 `< 1 秒` C++17 FCL 0.7 精确网格审计**：内置 SHA-256 锁定的 **FR3 24 块真实凹分解网格 `collision_coacd/*.obj`（`0.001 mm` 最大欠包络、零外凸膨胀）**、静态场景 CAD、自碰撞与手持物逐帧审计（FK 加速 `2,829×`），给出严格零碰撞指标 **`StrictCF`** |
 | **物理掉落与观测泄露 Bug**：PhysX 静置掉落、`FetchPtdCurobo` 点云模式下泄露 GT Mesh IK 碰撞、`attach_object_z_offset` 不一致（`2.5 mm` vs `7 mm`）、负数计时 Bug | **开局零掉落 `0/52`**（最大目标 Δz = `0.31 mm`，干净的 **52/52** 主分母）、严格 Partial-PC 零泄露隔离闸门 + Ed25519 签名回执、统一 `2.5 mm` 偏移与评测端单调时钟计时 |
 | **赛道耦合、缺少归因诊断**：抓取与运动脚本强绑定，缺少可复现的统一 Track B 规划器与细粒度失败诊断 | 清晰解耦 **三赛道协议**（Track A 运动、Track B 抓取 + 开源锁定 OMPL `RRT-Connect`、Track C 联合）+ 时序 **7 桶失败归因** + 一键 1080P MP4 回放视频导出 |
 
@@ -102,9 +102,9 @@ report.export_video("demo.mp4")    # 1080P H.264 (avc1) +faststart MP4
 
 ## FetchBench 场景资产说明
 
-本工具包内置了锁定协议元数据、FR3 URDF 与 SHA-256 校验摘要（`src/fetchbench_protocol/assets/`）；**上游 FetchBench 3D 场景 CAD 资产与 `collision_cvx/*.obj` 网格**由原论文仓库（[`princeton-vl/FetchBench-CORL2024`](https://github.com/princeton-vl/FetchBench-CORL2024)）单独分发：
+本工具包内置了锁定协议元数据、FR3 URDF（`franka_r3_coacd.urdf` 与历史 `franka_r3_cvx.urdf`）、**SHA-256 锁定的 FR3 24 块精确凹分解网格（`src/fetchbench_protocol/assets/robot/collision_coacd/*.obj`，Apache-2.0）** 与校验摘要（`src/fetchbench_protocol/assets/`）；**上游 FetchBench 3D 场景与物体 CAD 资产**由原论文仓库（[`princeton-vl/FetchBench-CORL2024`](https://github.com/princeton-vl/FetchBench-CORL2024)）单独分发：
 
-- 运行全量 52 题时，请下载上游 FetchBench 资产并通过 `assets_root=...` 与 `robot_description_dir=...` 挂载；
+- 运行全量 52 题时，只需下载上游 FetchBench 场景/物体资产并通过 `assets_root=...` 挂载（工具包自动加载经 SHA-256 校验的 `collision_coacd/*.obj`；仅在需要与旧版单凸包做 A/B 对照时传入 `auditor_mesh_source="fetchbench_collision_cvx"` 与 `robot_description_dir=...`）；
 - 本地开发或 CI 零下载冒烟测试时，可省略 `assets_root`（或调用 `fb.create_synthetic_fetchbench_assets(...)`）直接在内置参数化场景上运行。
 
 ---
@@ -153,8 +153,8 @@ python3 -m build --no-isolation
 ```
 
 生成产物包括：
-- `dist/fetchbench_protocol-2.0.2-cp3XX-cp3XX-linux_x86_64.whl`（含编译后的 `_core*.so`、`libfetchbench_core.so` 与所有 SHA-256 锁定资产）
-- `dist/fetchbench_protocol-2.0.2.tar.gz`（完整源码包，含 C++17 源码、`CMakeLists.txt`、文档、适配器示例与测试集）
+- `dist/fetchbench_protocol-2.1.0-cp3XX-cp3XX-linux_x86_64.whl`（含编译后的 `_core*.so`、`libfetchbench_core.so` 与含 `collision_coacd/*.obj` 在内的全部 SHA-256 锁定资产）
+- `dist/fetchbench_protocol-2.1.0.tar.gz`（完整源码包，含 C++17 源码、`CMakeLists.txt`、文档、适配器示例与测试集）
 
 ---
 
@@ -164,6 +164,7 @@ python3 -m build --no-isolation
 fetchbench-eval info
 fetchbench-eval calibrate [--backend dryrun|mujoco] [--robot-description-dir /path/to/franka_description] [--observation mesh|full_pc|partial_pc]
 fetchbench-eval validate /path/to/submission_dir [--public-key key_id=/path/to/pub.pem]
+fetchbench-eval reaudit /path/to/submission_dir --assets-root /path/to/assets [--mesh-source fetchbench_collision_coacd] [-o /path/to/out]
 fetchbench-eval render /path/to/submission_dir [--task RigidObjBasket_0__t0] -o demo.mp4
 fetchbench-eval replay /path/to/submission_dir [--task RigidObjBasket_0__t0]
 ```
@@ -184,7 +185,7 @@ pytest -q
   title   = {fetchbench-protocol: FetchBench++ Evaluation, Zero-Leakage Isolation, and C++17 Exact-Mesh Audit Toolkit},
   author  = {Zhou, Yixuan and Huang, Tianyu and Wang, Hesheng},
   year    = {2026},
-  version = {2.0.2},
+  version = {2.1.0},
   license = {MIT},
   url     = {https://github.com/ZhouYixuanRobtic/fetchbench-protocol}
 }

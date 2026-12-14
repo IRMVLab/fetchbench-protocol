@@ -123,7 +123,7 @@ def test_parallel_mujoco_serialized_planner_lock_and_video_export(tmp_path: Path
     # Verify leaderboard v1.2 export schema
     v12 = fb.export_leaderboard_v12_tasks(report.tasks)
     assert len(v12) == 3
-    assert v12[0]["exact_mesh_audit"]["auditor_mesh_source"] == "fetchbench_collision_cvx"
+    assert v12[0]["exact_mesh_audit"]["auditor_mesh_source"] == "fetchbench_collision_coacd"
     assert set(v12[0]["exact_mesh_audit"]["approach"]) == {"audited_pts", "col_steps", "col_step", "col_body", "max_pen_mm"}
 
     # Export real headless EGL MP4 & GIF with HUD overlay and verify non-blank frames!

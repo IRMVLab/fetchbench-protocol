@@ -9,10 +9,13 @@ import numpy as np
 
 from fetchbench_protocol.constants import (
     AUDIT_POLICY,
+    AUDITOR_MESH_SHA256_BY_SOURCE,
     BUCKETS,
     CATEGORIES,
-    COLLISION_CVX_SHA256,
+    COLLISION_COACD_DIR,
     CONTACT_POLICY,
+    DEFAULT_AUDITOR_MESH_SOURCE,
+    FR3_COACD_LINK_OBJ_FILES,
     FR3_LINK_OBJ_FILES,
     PUBLIC_TASKS,
     SCORE_MASKS,
@@ -21,14 +24,42 @@ from fetchbench_protocol.constants import (
 from fetchbench_protocol.types import PhaseAuditReport, Track
 
 
-def resolve_robot_collision_meshes(robot_description_dir: Path) -> dict[str, str]:
-    """Resolve official FetchBench franka_description/meshes/collision_cvx/*.obj paths."""
+def resolve_robot_collision_meshes(
+    robot_description_dir: Optional[str | Path] = None,
+    *,
+    mesh_source: str = DEFAULT_AUDITOR_MESH_SOURCE,
+) -> dict[str, str]:
+    """Resolve official FetchBench++ FR3 collision meshes (`collision_coacd` default, `collision_cvx` legacy)."""
+    if mesh_source not in AUDITOR_MESH_SHA256_BY_SOURCE:
+        raise ValueError(
+            f"Unsupported auditor mesh_source={mesh_source!r}; expected one of {sorted(AUDITOR_MESH_SHA256_BY_SOURCE)}"
+        )
+
+    if mesh_source == "fetchbench_collision_coacd":
+        if robot_description_dir is None:
+            if (COLLISION_COACD_DIR / "link0.obj").is_file() and (COLLISION_COACD_DIR / "finger.obj").is_file():
+                return {link: str(COLLISION_COACD_DIR / fname) for link, fname in FR3_COACD_LINK_OBJ_FILES.items()}
+            raise FileNotFoundError(f"Bundled FetchBench++ collision_coacd/*.obj missing from {COLLISION_COACD_DIR}")
+        root = Path(robot_description_dir).resolve()
+        candidates = [root / "meshes" / "collision_coacd", root / "collision_coacd", root]
+        coacd_dir = next((d for d in candidates if (d / "link0.obj").is_file() and (d / "finger.obj").is_file()), None)
+        if coacd_dir is None:
+            raise FileNotFoundError(
+                f"Could not locate FetchBench++ collision_coacd/*.obj under {robot_description_dir}"
+            )
+        return {link: str(coacd_dir / fname) for link, fname in FR3_COACD_LINK_OBJ_FILES.items()}
+
+    if robot_description_dir is None:
+        raise FileNotFoundError(
+            "Legacy mesh_source='fetchbench_collision_cvx' requires robot_description_dir pointing to "
+            "upstream FetchBench franka_description/meshes/collision_cvx/."
+        )
     root = Path(robot_description_dir).resolve()
     candidates = [root / "meshes" / "collision_cvx", root / "collision_cvx", root]
-    cvx_dir = next((d for d in candidates if (d / "link0.obj").is_file()), None)
+    cvx_dir = next((d for d in candidates if (d / "link0.obj").is_file() and (d / "finger_4part.obj").is_file()), None)
     if cvx_dir is None:
         raise FileNotFoundError(
-            f"Could not locate FetchBench collision_cvx/*.obj under {robot_description_dir}"
+            f"Could not locate legacy FetchBench collision_cvx/*.obj under {robot_description_dir}"
         )
     return {link: str(cvx_dir / fname) for link, fname in FR3_LINK_OBJ_FILES.items()}
 
@@ -38,18 +69,24 @@ class ExactAuditor:
 
     def __init__(
         self,
-        robot_description_dir: Path | dict[str, str],
+        robot_description_dir: Optional[str | Path | dict[str, str]] = None,
         *,
+        mesh_source: str = DEFAULT_AUDITOR_MESH_SOURCE,
         contact_policy: Optional[dict[str, Any]] = None,
         verify_hashes: bool = True,
     ) -> None:
-        link_meshes = (
-            dict(robot_description_dir)
-            if isinstance(robot_description_dir, dict)
-            else resolve_robot_collision_meshes(robot_description_dir)
-        )
+        if mesh_source not in AUDITOR_MESH_SHA256_BY_SOURCE:
+            raise ValueError(
+                f"Unsupported auditor mesh_source={mesh_source!r}; expected one of {sorted(AUDITOR_MESH_SHA256_BY_SOURCE)}"
+            )
+        self.mesh_source: str = str(mesh_source)
+        if isinstance(robot_description_dir, dict):
+            link_meshes = dict(robot_description_dir)
+        else:
+            link_meshes = resolve_robot_collision_meshes(robot_description_dir, mesh_source=self.mesh_source)
         self.policy = contact_policy if contact_policy is not None else CONTACT_POLICY
-        self._cpp = _core.ExactMeshAuditor(link_meshes, COLLISION_CVX_SHA256, verify_hashes)
+        expected_hashes = AUDITOR_MESH_SHA256_BY_SOURCE[self.mesh_source]
+        self._cpp = _core.ExactMeshAuditor(link_meshes, expected_hashes, verify_hashes)
 
     def audit_phase(
         self,

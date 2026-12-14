@@ -12,7 +12,7 @@ import numpy as np
 import yaml
 
 from fetchbench_protocol.audit import summarize_tasks
-from fetchbench_protocol.constants import AUDIT_POLICY, PROTOCOL_VERSION, _core
+from fetchbench_protocol.constants import AUDIT_POLICY, DEFAULT_AUDITOR_MESH_SOURCE, PROTOCOL_VERSION, _core
 from fetchbench_protocol.crypto import sign_ed25519, verify_ed25519
 from fetchbench_protocol.types import Track
 
@@ -141,21 +141,33 @@ def write_submission_bundle(
     return summary
 
 
-def export_leaderboard_v12_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Convert FetchBench++ v2.0 per-task records into fetchbench-leaderboard v1.2 compatible dicts."""
+def export_leaderboard_v12_tasks(
+    tasks: list[dict[str, Any]],
+    *,
+    auditor_mesh_source: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """Convert FetchBench++ v2.0 per-task records into fetchbench-leaderboard compatible dicts."""
+    default_source = str(auditor_mesh_source or DEFAULT_AUDITOR_MESH_SOURCE)
     out = []
     for t in tasks:
         def _five(au: Optional[dict[str, Any]]) -> dict[str, Any]:
             if not au:
                 return {"audited_pts": 0, "col_steps": 0, "col_step": -1, "col_body": "", "max_pen_mm": 0.0}
+            ap = int(au["audited_pts"])
+            cs = int(au["col_steps"])
+            if cs == 0:
+                return {"audited_pts": ap, "col_steps": 0, "col_step": -1, "col_body": "", "max_pen_mm": 0.0}
+            first = max(0, min(int(au["col_step"]), max(0, ap - 1)))
+            cs = max(1, min(cs, max(1, ap - first)))
             return {
-                "audited_pts": int(au["audited_pts"]),
-                "col_steps": int(au["col_steps"]),
-                "col_step": int(au["col_step"]),
-                "col_body": str(au["col_body"]),
-                "max_pen_mm": round(float(au["max_pen_mm"]), 3),
+                "audited_pts": ap,
+                "col_steps": cs,
+                "col_step": first,
+                "col_body": str(au["col_body"] or "unknown"),
+                "max_pen_mm": round(max(0.0, float(au["max_pen_mm"])), 3),
             }
 
+        mesh_src = str(t.get("auditor_mesh_source") or default_source)
         out.append({
             "scene_name": t["scene_name"],
             "task_id": int(t["task_id"]),
@@ -174,7 +186,7 @@ def export_leaderboard_v12_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, 
             "plan_ms": float(t["plan_ms"]),
             "total_wall_ms": float(t["total_wall_ms"]),
             "exact_mesh_audit": {
-                "auditor_mesh_source": "fetchbench_collision_cvx",
+                "auditor_mesh_source": mesh_src,
                 "approach": _five(t.get("app_audit")),
                 "retrieval": _five(t.get("ret_audit")),
             },

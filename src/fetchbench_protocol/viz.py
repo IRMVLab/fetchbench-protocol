@@ -143,8 +143,15 @@ def _load_replay_task(
 
     robot_meshes = None
     if robot_description_dir is not None:
+        for src in ("fetchbench_collision_coacd", "fetchbench_collision_cvx"):
+            try:
+                robot_meshes = resolve_robot_collision_meshes(Path(robot_description_dir), mesh_source=src)
+                break
+            except FileNotFoundError:
+                continue
+    if robot_meshes is None:
         try:
-            robot_meshes = resolve_robot_collision_meshes(Path(robot_description_dir))
+            robot_meshes = resolve_robot_collision_meshes(None, mesh_source="fetchbench_collision_coacd")
         except FileNotFoundError:
             robot_meshes = None
 

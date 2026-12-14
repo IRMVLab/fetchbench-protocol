@@ -23,7 +23,7 @@ Replace duplicated simulator glue, divergent FCL auditors, and ad-hoc RPC server
 | Bottleneck in Original FetchBench | What FetchBench++ (`v2.0`) Fixes |
 |---|---|
 | **Deprecated & slow runtime**: Python 3.8 Isaac Gym, serial evaluation (~15–40 min / 52 tasks), tightly coupled cuRobo v0.6 scripts | **~99 s (~1.6 min) full 52-task run** via 8-worker MuJoCo on modern Python 3.10+ (`92.5–107.4 s` for `curobo_v2_fast` / GraspGen, `101.5–126.1 s` for VAMP, `198.5 s` for OMPL Mesh); one-line `fb.evaluate(...)` with pluggable `mujoco` / `isaacgym` backends |
-| **"Dirty successes" via wall clipping**: scores only `z, x, e`; robot links can penetrate shelves/dividers without triggering `e` | **`< 1 s` C++17 FCL 0.7 `ExactMeshAuditor`** across all 52 tasks against SHA-256-locked FR3 `collision_cvx/*.obj`, static scene CAD, self-collision & carried objects (`2,829×` faster FR3 FK) → strict zero-collision **`StrictCF`** |
+| **"Dirty successes" via wall clipping & single-hull bloat**: scores only `z, x, e` (robot links can clip shelves without triggering `e`), while coarse `collision_cvx/*.obj` single convex hulls shrink-wrap FR3 concave recesses by up to `44.3 mm` (`link5`) / `19.3 mm` (`hand`) / `16.8 mm` (`link6`) | **`< 1 s` C++17 FCL 0.7 `ExactMeshAuditor`** across all 52 tasks against bundled SHA-256-locked **24-piece FR3 CoACD concave convex decompositions (`collision_coacd/*.obj`, `0.001 mm` max underfill & zero outward bloat)**, static scene CAD, self-collision & carried objects (`2,829×` faster FR3 FK) → strict zero-collision **`StrictCF`** |
 | **Physics & leakage bugs**: PhysX settling drops, GT Mesh IK collision leakage inside PointCloud mode (`FetchPtdCurobo`), mismatched `attach_object_z_offset` (`2.5 mm` vs `7 mm`), negative timing bug | **`0/52` settling drops** (`max Δz = 0.31 mm`, clean **52/52** denominator), strict Partial-PC zero-leakage egress gate + Ed25519 receipts, unified `2.5 mm` offset, and evaluator-owned monotonic wall clock |
 | **Coupled evaluation & coarse metrics**: no standardized 3-track decoupling or failure diagnostics | Clean **3-track protocol** (Track A Motion, Track B Grasp with locked open-source OMPL `RRT-Connect`, Track C Joint) + chronological **7-bucket failure attribution** + 1080P MP4 replay export |
 
@@ -102,9 +102,9 @@ report.export_video("demo.mp4")    # 1080P H.264 (avc1) +faststart MP4
 
 ## FetchBench Assets
 
-This package bundles the locked protocol metadata, FR3 URDF, and SHA-256 digests (`src/fetchbench_protocol/assets/`), while **upstream FetchBench 3D scene CAD files and `collision_cvx/*.obj` meshes** are distributed separately by the original FetchBench authors ([`princeton-vl/FetchBench-CORL2024`](https://github.com/princeton-vl/FetchBench-CORL2024)).
+This package bundles the locked protocol metadata, FR3 URDFs (`franka_r3_coacd.urdf` & legacy `franka_r3_cvx.urdf`), **SHA-256-locked 24-piece FR3 concave CoACD meshes (`src/fetchbench_protocol/assets/robot/collision_coacd/*.obj`, Apache-2.0)**, and SHA-256 digests (`src/fetchbench_protocol/assets/`), while **upstream FetchBench 3D scene CAD files** are distributed separately by the original FetchBench authors ([`princeton-vl/FetchBench-CORL2024`](https://github.com/princeton-vl/FetchBench-CORL2024)).
 
-- For full 52-task evaluation, download the upstream FetchBench assets and pass `assets_root=...` and `robot_description_dir=...` to `fb.evaluate(...)`.
+- For full 52-task evaluation, download the upstream FetchBench scene/object assets and pass `assets_root=...` to `fb.evaluate(...)` (verified FR3 `collision_coacd/*.obj` meshes are loaded automatically from the package; pass `auditor_mesh_source="fetchbench_collision_cvx"` + `robot_description_dir=...` only for legacy A/B comparisons).
 - For zero-download local development and CI smoke testing, omit `assets_root` (or use `fb.create_synthetic_fetchbench_assets(...)`) to run on built-in parametric scenes.
 
 ---
@@ -153,8 +153,8 @@ python3 -m build --no-isolation
 ```
 
 This builds both:
-- `dist/fetchbench_protocol-2.0.2-cp3XX-cp3XX-linux_x86_64.whl` (includes compiled `_core*.so`, `libfetchbench_core.so`, and all SHA-256 locked assets)
-- `dist/fetchbench_protocol-2.0.2.tar.gz` (complete sdist including C++17 sources, `CMakeLists.txt`, docs, examples, and tests)
+- `dist/fetchbench_protocol-2.1.0-cp3XX-cp3XX-linux_x86_64.whl` (includes compiled `_core*.so`, `libfetchbench_core.so`, and all SHA-256 locked assets including `collision_coacd/*.obj`)
+- `dist/fetchbench_protocol-2.1.0.tar.gz` (complete sdist including C++17 sources, `CMakeLists.txt`, docs, examples, and tests)
 
 ---
 
@@ -164,6 +164,7 @@ This builds both:
 fetchbench-eval info
 fetchbench-eval calibrate [--backend dryrun|mujoco] [--robot-description-dir /path/to/franka_description] [--observation mesh|full_pc|partial_pc]
 fetchbench-eval validate /path/to/submission_dir [--public-key key_id=/path/to/pub.pem]
+fetchbench-eval reaudit /path/to/submission_dir --assets-root /path/to/assets [--mesh-source fetchbench_collision_coacd] [-o /path/to/out]
 fetchbench-eval render /path/to/submission_dir [--task RigidObjBasket_0__t0] -o demo.mp4
 fetchbench-eval replay /path/to/submission_dir [--task RigidObjBasket_0__t0]
 ```
@@ -184,7 +185,7 @@ If you use `fetchbench-protocol` (FetchBench++) in your research or benchmark ev
   title   = {fetchbench-protocol: FetchBench++ Evaluation, Zero-Leakage Isolation, and C++17 Exact-Mesh Audit Toolkit},
   author  = {Zhou, Yixuan and Huang, Tianyu and Wang, Hesheng},
   year    = {2026},
-  version = {2.0.2},
+  version = {2.1.0},
   license = {MIT},
   url     = {https://github.com/ZhouYixuanRobtic/fetchbench-protocol}
 }

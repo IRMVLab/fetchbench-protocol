@@ -62,7 +62,18 @@
     "so3_frobenius": 0.0001
   },
   "audit_policy": {
-    "auditor_mesh_source": "fetchbench_collision_cvx",
+    "auditor_mesh_source": "fetchbench_collision_coacd",
+    "supported_auditor_mesh_sources": [
+      "fetchbench_collision_coacd",
+      "fetchbench_collision_cvx"
+    ],
+    "coacd_decomposition": {
+      "source": "franka_description/meshes/visual/*.dae (Apache-2.0)",
+      "pieces_per_link": 24,
+      "tightening": "exact_conv_dae_intersect_coacd",
+      "max_underfill_mm": 0.001,
+      "max_outward_bloat_beyond_conv_dae_mm": 0.001
+    },
     "retrieval_skip_first_frame": true,
     "retrieval_carried_z_lift_m": 0.0025,
     "check_self_collision": true,

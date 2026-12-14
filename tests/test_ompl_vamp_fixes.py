@@ -142,3 +142,17 @@ def test_vamp_adapter_mesh_sampling_and_multiseed_ik() -> None:
     )
     assert len(cands) >= 1
     assert np.all(cands[0] >= PANDA_LO) and np.all(cands[0] <= PANDA_HI)
+
+
+def test_ompl_multipart_coacd_piece_loader_preserves_concavity() -> None:
+    import trimesh
+
+    from fetchbench_protocol.constants import COLLISION_COACD_DIR
+    from fetchbench_protocol.planners.ompl_rrtconnect import _load_obj_convex_pieces
+
+    c_loc, r_loc, pieces = _load_obj_convex_pieces(trimesh, COLLISION_COACD_DIR / "link5.obj")
+    assert c_loc.shape == (3,) and r_loc > 0.1
+    assert len(pieces) == 24
+    # Each convex piece must have a much smaller radius than the full link bounding sphere
+    assert max(p[1] for p in pieces) < r_loc
+
