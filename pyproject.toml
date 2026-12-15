@@ -69,9 +69,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/ZhouYixuanRobtic/fetchbench-protocol"
-Repository = "https://github.com/ZhouYixuanRobtic/fetchbench-protocol"
-Issues = "https://github.com/ZhouYixuanRobtic/fetchbench-protocol/issues"
+Homepage = "https://github.com/IRMVLab/fetchbench-protocol"
+Repository = "https://github.com/IRMVLab/fetchbench-protocol"
+Issues = "https://github.com/IRMVLab/fetchbench-protocol/issues"
 
 [project.scripts]
 fetchbench-eval = "fetchbench_protocol.cli:main"

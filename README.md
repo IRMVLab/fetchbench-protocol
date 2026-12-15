@@ -187,7 +187,7 @@ If you use `fetchbench-protocol` (FetchBench++) in your research or benchmark ev
   year    = {2026},
   version = {2.1.0},
   license = {MIT},
-  url     = {https://github.com/ZhouYixuanRobtic/fetchbench-protocol}
+  url     = {https://github.com/IRMVLab/fetchbench-protocol}
 }
 
 @inproceedings{han2024fetchbench,
