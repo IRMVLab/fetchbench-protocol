@@ -2,11 +2,13 @@
 
 **English** | [简体中文](README_CN.md)
 
+[![arXiv](https://img.shields.io/badge/arXiv-2612.25782-B31B1B.svg)](https://arxiv.org/abs/2612.25782)
+[![Live Leaderboard](https://img.shields.io/badge/Live_Leaderboard-IRMVLab_Pages-2F5E57.svg)](https://irmvlab.github.io/fetchbench-leaderboard/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
 [![C++17 Core](https://img.shields.io/badge/Core-C%2B%2B17%20%2B%20FCL%200.7-00599C.svg)](CMakeLists.txt)
 
-Open-source evaluation toolkit, zero-leakage RPC protocol, MuJoCo/IsaacGym runtime, and C++17 exact-mesh audit SDK for **FetchBench** ([Han et al., CoRL 2024](https://proceedings.mlr.press/v270/han25a.html), `princeton-vl/FetchBench-CORL2024 @ 2ed02606`).
+Open-source evaluation toolkit, zero-leakage RPC protocol, MuJoCo/IsaacGym runtime, and C++17 exact-mesh audit SDK for **FetchBench++** ([Zhou et al., arXiv:2612.25782](https://arxiv.org/abs/2612.25782) · [Public Leaderboard](https://irmvlab.github.io/fetchbench-leaderboard/)), built on **FetchBench** ([Han et al., CoRL 2024](https://proceedings.mlr.press/v270/han25a.html), `princeton-vl/FetchBench-CORL2024 @ 2ed02606`).
 
 Replace duplicated simulator glue, divergent FCL auditors, and ad-hoc RPC servers with **one import and one call**.
 
@@ -178,16 +180,15 @@ pytest -q
 
 ## Citation
 
-If you use `fetchbench-protocol` (FetchBench++) in your research or benchmark evaluations, please cite **both** this toolkit and the original **FetchBench** benchmark:
+If you use `fetchbench-protocol` (FetchBench++) in your research or benchmark evaluations, please cite **both** our paper ([arXiv:2612.25782](https://arxiv.org/abs/2612.25782)) and the original **FetchBench** benchmark:
 
 ```bibtex
-@software{zhou2026fetchbench_protocol,
-  title   = {fetchbench-protocol: FetchBench++ Evaluation, Zero-Leakage Isolation, and C++17 Exact-Mesh Audit Toolkit},
+@article{zhou2026fetchbenchplusplus,
+  title   = {Where Does Cluttered Manipulation Stand? A Six-Paradigm SOTA Audit on FetchBench++},
   author  = {Zhou, Yixuan and Huang, Tianyu and Wang, Hesheng},
+  journal = {arXiv preprint arXiv:2612.25782},
   year    = {2026},
-  version = {2.1.0},
-  license = {MIT},
-  url     = {https://github.com/IRMVLab/fetchbench-protocol}
+  url     = {https://arxiv.org/abs/2612.25782}
 }
 
 @inproceedings{han2024fetchbench,

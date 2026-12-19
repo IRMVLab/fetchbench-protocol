@@ -71,6 +71,8 @@ dev = [
 [project.urls]
 Homepage = "https://github.com/IRMVLab/fetchbench-protocol"
 Repository = "https://github.com/IRMVLab/fetchbench-protocol"
+Paper = "https://arxiv.org/abs/2612.25782"
+Leaderboard = "https://irmvlab.github.io/fetchbench-leaderboard/"
 Issues = "https://github.com/IRMVLab/fetchbench-protocol/issues"
 
 [project.scripts]

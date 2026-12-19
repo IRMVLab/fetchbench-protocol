@@ -2,11 +2,13 @@
 
 [English](README.md) | **简体中文**
 
+[![arXiv](https://img.shields.io/badge/arXiv-2612.25782-B31B1B.svg)](https://arxiv.org/abs/2612.25782)
+[![在线榜单](https://img.shields.io/badge/Live_Leaderboard-IRMVLab_Pages-2F5E57.svg)](https://irmvlab.github.io/fetchbench-leaderboard/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
 [![C++17 Core](https://img.shields.io/badge/Core-C%2B%2B17%20%2B%20FCL%200.7-00599C.svg)](CMakeLists.txt)
 
-面向 **FetchBench**（[Han et al., CoRL 2024](https://proceedings.mlr.press/v270/han25a.html)，`princeton-vl/FetchBench-CORL2024 @ 2ed02606`）的开源标准化评测协议、零泄露 RPC 隔离框架、MuJoCo / Isaac Gym 双后端运行时与 C++17 精确网格碰撞审计 SDK。
+面向 **FetchBench++**（[Zhou et al., arXiv:2612.25782](https://arxiv.org/abs/2612.25782) · [公开排行榜](https://irmvlab.github.io/fetchbench-leaderboard/)）的开源标准化评测协议、零泄露 RPC 隔离框架、MuJoCo / Isaac Gym 双后端运行时与 C++17 精确网格碰撞审计 SDK，基于 **FetchBench**（[Han et al., CoRL 2024](https://proceedings.mlr.press/v270/han25a.html)，`princeton-vl/FetchBench-CORL2024 @ 2ed02606`）构建。
 
 告别重复的仿真胶水代码、口径不一的碰撞审计脚本与零散的 RPC 服务——只需**一行 `import`、一行开跑**。
 
@@ -178,16 +180,15 @@ pytest -q
 
 ## 引用格式（Citation）
 
-如果 `fetchbench-protocol`（FetchBench++）对你的研究或基准评测有所帮助，请**同时引用**本评测工具包与原始 **FetchBench** 基准论文：
+如果 `fetchbench-protocol`（FetchBench++）对你的研究或基准评测有所帮助，请**同时引用**本论文（[arXiv:2612.25782](https://arxiv.org/abs/2612.25782)）与原始 **FetchBench** 基准论文：
 
 ```bibtex
-@software{zhou2026fetchbench_protocol,
-  title   = {fetchbench-protocol: FetchBench++ Evaluation, Zero-Leakage Isolation, and C++17 Exact-Mesh Audit Toolkit},
+@article{zhou2026fetchbenchplusplus,
+  title   = {Where Does Cluttered Manipulation Stand? A Six-Paradigm SOTA Audit on FetchBench++},
   author  = {Zhou, Yixuan and Huang, Tianyu and Wang, Hesheng},
+  journal = {arXiv preprint arXiv:2612.25782},
   year    = {2026},
-  version = {2.1.0},
-  license = {MIT},
-  url     = {https://github.com/IRMVLab/fetchbench-protocol}
+  url     = {https://arxiv.org/abs/2612.25782}
 }
 
 @inproceedings{han2024fetchbench,
